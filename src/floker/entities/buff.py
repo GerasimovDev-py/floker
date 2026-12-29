@@ -61,7 +61,12 @@ class FireRateBuff:
         return len(self._expires_at)
 
     @property
+    def factor(self) -> float:
+        """Множитель скорострельности от временных стаков (для суммирования с билдом)."""
+        return FIRE_RATE_FACTOR ** self.stacks
+
+    @property
     def shoot_delay(self) -> int:
         """Текущая задержка между выстрелами с учётом всех стаков."""
-        delay = BASE_SHOOT_DELAY * (FIRE_RATE_FACTOR ** self.stacks)
+        delay = BASE_SHOOT_DELAY * self.factor
         return max(MIN_SHOOT_DELAY, round(delay))

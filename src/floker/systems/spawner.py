@@ -5,8 +5,7 @@ import random
 import pygame
 
 from ..constants import (
-    ASTEROID_MAX_SIZE,
-    ASTEROID_MIN_SIZE,
+    ASTEROID_SIZE,
     ASTEROID_SPEED,
     BUFF_SPAWN_CHANCE,
     BUFF_SIZE,
@@ -23,10 +22,9 @@ def _screen_width() -> int:
 def spawn_asteroid(
     asteroids: list[Asteroid], speed: int = ASTEROID_SPEED
 ) -> None:
-    """Добавляет на экран ровно один астероид."""
-    size = random.randint(ASTEROID_MIN_SIZE, ASTEROID_MAX_SIZE)
-    x = random.randint(0, _screen_width() - size)
-    asteroids.append(Asteroid(x, size, speed))
+    """Добавляет на экран ровно один астероид фиксированного размера."""
+    x = random.randint(0, _screen_width() - ASTEROID_SIZE)
+    asteroids.append(Asteroid(x, ASTEROID_SIZE, speed))
 
 
 def spawn_buffs(buffs: list[Buff]) -> None:

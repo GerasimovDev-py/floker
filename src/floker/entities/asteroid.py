@@ -4,13 +4,14 @@ import random
 
 import pygame
 
-from ..constants import ASTEROID_SPEED
+from ..constants import ASTEROID_HP, ASTEROID_SPEED
 from ..sprites import build_asteroid_sprite
 
 
 class Asteroid:
     def __init__(self, x: int, size: int, speed: int = ASTEROID_SPEED) -> None:
         self.rect = pygame.Rect(x, -size, size, size)
+        self.hp = ASTEROID_HP
         self.speed = speed
         rng = random.Random()
 
