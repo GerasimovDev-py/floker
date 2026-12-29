@@ -1,0 +1,67 @@
+"""Падающие баффы и логика стака скорострельности."""
+
+import math
+
+import pygame
+
+from ..constants import (
+    BASE_SHOOT_DELAY,
+    BUFF_DURATION_MS,
+    BUFF_SIZE,
+    BUFF_SPEED,
+    FIRE_RATE_FACTOR,
+    MIN_SHOOT_DELAY,
+)
+from ..sprites import get_buff_glow, get_buff_sprite
+
+
+class Buff:
+    """Падающий бонус на экране."""
+
+    def __init__(self, x: int) -> None:
+        self.rect = pygame.Rect(x, -BUFF_SIZE, BUFF_SIZE, BUFF_SIZE)
+
+    def update(self) -> None:
+        self.rect.y += BUFF_SPEED
+
+    def is_offscreen(self, screen_height: int) -> bool:
+        return self.rect.top > screen_height
+
+    def draw(self, surface: pygame.Surface) -> None:
+        pulse = 1.0 + 0.14 * math.sin(pygame.time.get_ticks() * 0.007)
+        glow_size = round(72 * pulse)
+        glow = pygame.transform.smoothscale(get_buff_glow(), (glow_size, glow_size))
+        surface.blit(glow, glow.get_rect(center=self.rect.center), special_flags=pygame.BLEND_RGB_ADD)
+        badge = get_buff_sprite()
+        surface.blit(badge, badge.get_rect(center=self.rect.center))
+
+
+class FireRateBuff:
+    """Стакающийся бафф скорострельности.
+
+    Каждый подобранный бонус добавляет отдельный стак со своим таймером жизни.
+    Чем больше активных стаков, тем меньше задержка между выстрелами.
+    """
+
+    def __init__(self) -> None:
+        self._expires_at: list[int] = []
+
+    def add_stack(self, now: int) -> None:
+        self._expires_at.append(now + BUFF_DURATION_MS)
+
+    def update(self, now: int) -> None:
+        self._expires_at = [exp for exp in self._expires_at if exp > now]
+
+    def shift_time(self, delta_ms: int) -> None:
+        """Сдвигает таймеры стаков (чтобы время паузы их не сжигало)."""
+        self._expires_at = [exp + delta_ms for exp in self._expires_at]
+
+    @property
+    def stacks(self) -> int:
+        return len(self._expires_at)
+
+    @property
+    def shoot_delay(self) -> int:
+        """Текущая задержка между выстрелами с учётом всех стаков."""
+        delay = BASE_SHOOT_DELAY * (FIRE_RATE_FACTOR ** self.stacks)
+        return max(MIN_SHOOT_DELAY, round(delay))

@@ -1,0 +1,30 @@
+"""Астероиды."""
+
+import random
+
+import pygame
+
+from ..constants import ASTEROID_SPEED
+from ..sprites import build_asteroid_sprite
+
+
+class Asteroid:
+    def __init__(self, x: int, size: int, speed: int = ASTEROID_SPEED) -> None:
+        self.rect = pygame.Rect(x, -size, size, size)
+        self.speed = speed
+        rng = random.Random()
+
+        self._image, _ = build_asteroid_sprite(size, rng)
+        self.angle = rng.uniform(0, 360)
+        self.spin = rng.uniform(-0.4, 0.4)  # медленное вращение скалы в полёте
+
+    def update(self) -> None:
+        self.rect.y += self.speed
+        self.angle = (self.angle + self.spin) % 360
+
+    def is_offscreen(self, screen_height: int) -> bool:
+        return self.rect.top > screen_height
+
+    def draw(self, surface: pygame.Surface) -> None:
+        rotated = pygame.transform.rotozoom(self._image, self.angle, 1.0)
+        surface.blit(rotated, rotated.get_rect(center=self.rect.center))
