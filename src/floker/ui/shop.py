@@ -4,6 +4,10 @@ import pygame
 
 from ..constants import (
     BANK_DEPOSIT_BONUS,
+    BASE_HP_UPGRADE_AMOUNT,
+    BASE_REPAIR_FRACTION,
+    BASE_MAX_HP,
+    MAX_SQUAD_SOLDIERS,
     MAX_TURRETS,
     REROLL_BASE_COST,
     REROLL_STEP_COST,
@@ -11,19 +15,20 @@ from ..constants import (
 )
 from ..systems.build import PlayerBuild
 from ..systems.upgrades import UPGRADE_INFO, get_upgrade_cost
-from .fonts import draw_text
+from .fonts import draw_text, text_width
 from .icons import draw_coin, draw_item_icon
 from .theme import CATEGORY_COLORS, draw_button, draw_keycap_hint, draw_panel
 
 
-def _wrap_text(text: str, max_chars: int) -> list[str]:
+def _wrap_text(text: str, max_width: int, size: int = 17, bold: bool = False) -> list[str]:
+    """Перенос по реальной ширине строки в пикселях, а не по приблизительному числу символов."""
     lines: list[str] = []
     for paragraph in text.split("\n"):
         words = paragraph.split()
         cur = ""
         for w in words:
             cand = f"{cur} {w}".strip()
-            if len(cand) <= max_chars or not cur:
+            if not cur or text_width(cand, size, bold=bold) <= max_width:
                 cur = cand
             else:
                 lines.append(cur)
@@ -42,6 +47,8 @@ class UpgradeShopUI:
         self.bought: set[str] = set()
         self.hovered: int | None = None
         self.rerolls_done = 0
+        self._base_hp_now: int | None = None
+        self._base_max_hp_now: int = BASE_MAX_HP
 
     def open(self, wave_number: int, choices: list[str]) -> None:
         self.wave_number = wave_number
@@ -66,16 +73,16 @@ class UpgradeShopUI:
     def _layout(
         self, w: int, h: int
     ) -> tuple[list[pygame.Rect], pygame.Rect, pygame.Rect, pygame.Rect, int]:
-        cw = min(350, max(206, int(w * 0.265)))
-        ch = min(400, max(240, int(h * 0.44)))
+        cw = min(350, max(208, int(w * 0.265)))
+        ch = min(405, max(315, int(h * 0.40)))
         gap = min(34, max(12, int(w * 0.025)))
         total_w = cw * 3 + gap * 2
         start_x = (w - total_w) // 2
-        card_y = max(118, int(h * 0.21))
+        card_y = max(140, int(h * 0.18))
         cards = [pygame.Rect(start_x + i * (cw + gap), card_y, cw, ch) for i in range(3)]
 
         btn_y = card_y + ch + max(14, int(h * 0.02))
-        btn_h = min(54, max(40, int(h * 0.062)))
+        btn_h = min(54, max(42, int(h * 0.055)))
         bw = min(370, max(212, int(w * 0.27)))
         gap_b = min(24, max(12, int(w * 0.018)))
         total_bw = bw * 3 + gap_b * 2
@@ -129,7 +136,11 @@ class UpgradeShopUI:
         build: PlayerBuild,
         status_note: str = "",
         bonus_wave_credits: int = 0,
+        base_hp: int | None = None,
+        base_max_hp: int | None = None,
     ) -> None:
+        self._base_hp_now = base_hp
+        self._base_max_hp_now = base_max_hp if base_max_hp is not None else BASE_MAX_HP
         w, h = surface.get_size()
         overlay = pygame.Surface((w, h), pygame.SRCALPHA)
         overlay.fill((5, 10, 24, 230))
@@ -139,18 +150,21 @@ class UpgradeShopUI:
         mouse_pos = pygame.mouse.get_pos()
 
         draw_text(
-            surface, f"Волна {self.wave_number} пройдена!", (w // 2, 16), 42,
+            surface, f"Волна {self.wave_number} пройдена!", (w // 2, 14), 40,
             family="title", bold=True, gradient=((255, 246, 205), (255, 175, 65)),
             glow=(210, 135, 35), spacing=1, anchor="midtop",
         )
-        draw_text(
-            surface, "Небо чистое — выберите постоянные улучшения или отложите валюту в банк",
-            (w // 2, 68), 18, (180, 198, 225), anchor="midtop",
-        )
+        if build.weapon_chosen:
+            subtitle = f"Оружие закреплено до конца уровня: {WEAPON_NAMES[build.weapon]}. В наградах только модули."
+            sub_color = (135, 232, 255)
+        else:
+            subtitle = "Небо чистое — выберите улучшение или отложите валюту в банк"
+            sub_color = (190, 206, 230)
+        draw_text(surface, subtitle, (w // 2, 65), 17 if w < 1100 else 18, sub_color, anchor="midtop", shadow=False)
 
         # Панель валют сверху
-        cred_chip = pygame.Rect(w // 2 - 290, 100, 280, 34)
-        bank_chip = pygame.Rect(w // 2 + 10, 100, 280, 34)
+        cred_chip = pygame.Rect(w // 2 - 288, 96, 278, 34)
+        bank_chip = pygame.Rect(w // 2 + 10, 96, 278, 34)
         draw_panel(surface, cred_chip, accent=(230, 180, 60), alpha=235, radius=17, brackets=False)
         draw_panel(surface, bank_chip, accent=(90, 220, 210), alpha=235, radius=17, brackets=False)
         draw_coin(surface, (cred_chip.left + 20, cred_chip.centery), 11)
@@ -165,38 +179,70 @@ class UpgradeShopUI:
             hovered = i == self.hovered or rect.collidepoint(mouse_pos)
             cat_col = CATEGORY_COLORS.get(key, (100, 180, 255))
 
-            accent = (100, 235, 145) if is_bought else (cat_col if can_afford else (105, 115, 135))
-            draw_panel(surface, rect, accent=accent, alpha=246 if hovered else 236, radius=16)
+            accent = (100, 235, 145) if is_bought else (cat_col if can_afford else (105, 118, 140))
+            draw_panel(surface, rect, accent=accent, alpha=247 if hovered else 238, radius=18)
 
-            # Иконка в светящемся круге
-            badge_c = (rect.centerx, rect.top + 42)
-            pygame.draw.circle(surface, cat_col, badge_c, 31)
-            pygame.draw.circle(surface, (20, 30, 50), badge_c, 28)
-            draw_item_icon(surface, key, badge_c, 44)
+            # Спокойный тёмный медальон с тонким цветным ободком — без ярких двойных колец
+            badge_rect = pygame.Rect(rect.centerx - 32, rect.top + 18, 64, 64)
+            bg_tint = tuple(round(16 + c * 0.11) for c in cat_col)
+            pygame.draw.rect(surface, bg_tint, badge_rect, border_radius=18)
+            pygame.draw.rect(surface, cat_col, badge_rect, width=2, border_radius=18)
+            pygame.draw.rect(surface, (44, 58, 80), badge_rect.inflate(-8, -8), width=1, border_radius=13)
+            draw_item_icon(surface, key, badge_rect.center, 45)
+
+            # Горячая клавиша слева и категория справа
+            key_chip = pygame.Rect(rect.left + 13, rect.top + 14, 34, 25)
+            pygame.draw.rect(surface, (28, 40, 62), key_chip, border_radius=7)
+            pygame.draw.rect(surface, (80, 112, 158), key_chip, width=1, border_radius=7)
+            draw_text(surface, str(i + 1), key_chip.center, 15, (218, 234, 255), bold=True, anchor="center", shadow=False)
+            category_tag = "ОРУЖИЕ" if key in ("minigun", "rocket") else ("БАЗА" if key in ("base_hp", "turret", "squad", "repair") else "МОДУЛЬ")
+            draw_text(surface, category_tag, (rect.right - 15, rect.top + 26), 12, cat_col, bold=True, anchor="midright", shadow=False)
 
             title, _ = UPGRADE_INFO[key]
-            draw_text(surface, title, (rect.centerx, rect.top + 82), 22, (242, 248, 255), bold=True, anchor="midtop")
+            title_size = 20 if rect.width >= 270 else 18
+            title_lines = _wrap_text(title, rect.width - 30, title_size, bold=True)[:2]
+            ty = rect.top + 90
+            for line in title_lines:
+                draw_text(surface, line, (rect.centerx, ty), title_size, (244, 249, 255), bold=True, anchor="midtop", shadow=False)
+                ty += title_size + 4
 
-            max_chars = max(18, int((rect.width - 26) / 10.2))
-            y = rect.top + 116
-            for line in _wrap_text(UPGRADE_INFO[key][1], max_chars)[:4]:
-                draw_text(surface, line, (rect.centerx, y), 18, (190, 205, 228), anchor="midtop")
-                y += 24
+            desc_size = 16 if rect.width >= 270 else 15
+            desc_lines, desc_y, line_step, level_y, preview_top = self._card_body_layout(
+                rect, key, title_lines, title_size, desc_size
+            )
+            preview_text = self._effect_preview(key, build)
+            for line in desc_lines:
+                draw_text(surface, line, (rect.centerx, desc_y), desc_size, (204, 217, 236), anchor="midtop", shadow=False)
+                desc_y += line_step
 
-            draw_text(surface, self._level_caption(key, build), (rect.centerx, rect.bottom - 66), 17, (155, 175, 210), anchor="midtop")
+            # Наглядное «было → станет» в отдельной компактной плашке
+            if preview_text:
+                pw = min(rect.width - 34, text_width(preview_text, 14, bold=True) + 28)
+                pill = pygame.Rect(rect.centerx - pw // 2, preview_top, pw, 28)
+                pygame.draw.rect(surface, (24, 38, 60), pill, border_radius=14)
+                pygame.draw.rect(surface, tuple(round(c * 0.62) for c in cat_col), pill, width=1, border_radius=14)
+                psize = min(14, max(12, int(pw / max(1, len(preview_text)) * 1.75)))
+                draw_text(surface, preview_text, pill.center, psize, (205, 228, 250), bold=True, anchor="center", shadow=False)
 
-            # Плашка цены
-            chip = pygame.Rect(rect.centerx - 95, rect.bottom - 44, 190, 32)
+            draw_text(surface, self._level_caption(key, build), (rect.centerx, level_y), 14,
+                      (164, 186, 220), anchor="midtop", shadow=False)
+
+            # Плашка цены: монета и цена центрированы вместе как единая группа
+            cost_label = f"{cost} кред."
+            cost_w = text_width(cost_label, 19, bold=True)
+            chip_w = min(rect.width - 30, max(152, cost_w + 52))
+            chip = pygame.Rect(rect.centerx - chip_w // 2, rect.bottom - 46, chip_w, 33)
             if is_bought:
                 pygame.draw.rect(surface, (25, 85, 50), chip, border_radius=16)
-                draw_text(surface, "КУПЛЕНО ✓", chip.center, 20, (120, 250, 160), bold=True, anchor="center")
+                draw_text(surface, "КУПЛЕНО", chip.center, 18, (130, 250, 165), bold=True, anchor="center", shadow=False)
             else:
-                pygame.draw.rect(surface, (38, 34, 22) if can_afford else (48, 24, 28), chip, border_radius=16)
-                draw_coin(surface, (chip.left + 20, chip.centery), 9)
-                draw_text(surface, f"{cost} кред.", (chip.left + 36, chip.centery), 20,
-                          (255, 225, 110) if can_afford else (245, 120, 120), bold=True, anchor="midleft")
-
-            draw_text(surface, f"[{i + 1}]", (rect.left + 14, rect.top + 10), 18, (145, 170, 210), bold=True)
+                pygame.draw.rect(surface, (44, 36, 21) if can_afford else (50, 25, 30), chip, border_radius=16)
+                pygame.draw.rect(surface, (190, 142, 45) if can_afford else (125, 65, 70), chip, width=1, border_radius=16)
+                group_w = 20 + cost_w
+                gx = chip.centerx - group_w // 2
+                draw_coin(surface, (gx + 9, chip.centery), 9)
+                draw_text(surface, cost_label, (gx + 24, chip.centery), 19,
+                          (255, 226, 115) if can_afford else (248, 132, 132), bold=True, anchor="midleft", shadow=False)
 
         # Кнопки: Реролл | Сохранить в банк | Следующая волна
         reroll_ok = credits >= self.reroll_cost
@@ -205,7 +251,6 @@ class UpgradeShopUI:
             hover=reroll_rect.collidepoint(mouse_pos) and reroll_ok, enabled=reroll_ok, size=20, icon_key="reroll",
         )
         bank_ok = credits > 0
-        expected_bank = bank + credits + (max(1, round(credits * BANK_DEPOSIT_BONUS)) if credits > 0 else 0)
         draw_button(
             surface, bank_rect, f"Сохранить в банк" if credits == 0 else f"В банк: +{credits}",
             accent=CATEGORY_COLORS["bank"], hover=bank_rect.collidepoint(mouse_pos) and bank_ok,
@@ -219,19 +264,20 @@ class UpgradeShopUI:
         # Подпись про бонус +5% строго под кнопкой «Сохранить в банк»
         bonus_preview = max(1, round(credits * BANK_DEPOSIT_BONUS)) if credits > 0 else 0
         bonus_caption = (
-            f"+5% бонус к банку (на счёт придёт +{credits + bonus_preview})"
+            f"+5% к банку → +{credits + bonus_preview}"
             if credits > 0 else
-            "+5% бонус к каждому пополнению банка"
+            "+5% к каждому пополнению"
         )
-        draw_text(surface, bonus_caption, (bank_rect.centerx, bank_rect.bottom + 5), 16, (115, 248, 210), bold=True, anchor="midtop")
-        draw_text(surface, f"Новые карты (R)", (reroll_rect.centerx, reroll_rect.bottom + 5), 15, (160, 180, 215), anchor="midtop")
+        draw_text(surface, bonus_caption, (bank_rect.centerx, bank_rect.bottom + 6), 14, (115, 248, 210), bold=True, anchor="midtop", shadow=False)
+        draw_text(surface, "Новые карты (R)", (reroll_rect.centerx, reroll_rect.bottom + 6), 14, (168, 188, 218), anchor="midtop", shadow=False)
 
         # Нижняя строка статуса или капов подсказок
         note_y = min(h - 22, max(footer_y, bank_rect.bottom + 44))
         note = status_note
         if note:
             col = (255, 215, 115) if ("Недостаточно" in note or "уже куплено" in note) else (165, 235, 255)
-            draw_text(surface, note, (w // 2, note_y), 18, col, bold=True, shadow=True, anchor="midtop")
+            note_size = min(18, max(13, int((w - 80) / max(1, len(note)) * 1.65)))
+            draw_text(surface, note, (w // 2, note_y), note_size, col, bold=True, shadow=True, anchor="midtop")
         else:
             draw_keycap_hint(
                 surface,
@@ -239,9 +285,67 @@ class UpgradeShopUI:
                 w // 2, note_y + 8, size=15,
             )
 
+    @staticmethod
+    def _card_body_layout(
+        rect: pygame.Rect,
+        key: str,
+        title_lines: list[str],
+        title_size: int,
+        desc_size: int,
+    ) -> tuple[list[str], int, int, int, int]:
+        """Считает непересекающиеся зоны текста, плашки «было→станет», уровня и цены внутри карты."""
+        ty = rect.top + 90 + len(title_lines) * (title_size + 4)
+        level_y = rect.bottom - 70
+        preview_top = level_y - 42
+        desc_y = max(ty + 6, rect.top + 122)
+        line_step = desc_size + 7
+        avail = preview_top - 6 - desc_y
+        max_lines = max(1, min(4, avail // line_step))
+        lines = _wrap_text(UPGRADE_INFO[key][1], rect.width - 32, desc_size)[:max_lines]
+        return lines, desc_y, line_step, level_y, preview_top
+
+    def _effect_preview(self, key: str, build: PlayerBuild) -> str:
+        lvl = build.levels.get(key, 0)
+        if key == "move_speed":
+            return f"Скорость: {round(100 * 1.15 ** lvl)}% → {round(100 * 1.15 ** (lvl + 1))}%"
+        if key == "bullet_speed":
+            return f"Скорость снарядов: +{20 * lvl}% → +{20 * (lvl + 1)}%"
+        if key == "base_hp":
+            cur_hp = BASE_MAX_HP + build.max_base_hp_bonus()
+            return f"HP базы: {cur_hp} → {cur_hp + BASE_HP_UPGRADE_AMOUNT}"
+        if key == "damage":
+            cur_dmg = build.base_damage
+            next_dmg = build.damage_at_level(lvl + 1)
+            return f"Урон: {cur_dmg} → {next_dmg}"
+        if key == "fire_rate":
+            cur_delay = build.shoot_delay()
+            next_delay = max(24, round(cur_delay * 0.85))
+            return f"Задержка: {cur_delay} → {next_delay} мс"
+        if key == "spread":
+            return f"В залпе: {build.projectile_count} → {build.projectile_count + 1} снар."
+        if key == "turret":
+            cur_t = build.levels.get("turret", 0)
+            return f"Турелей: {cur_t} → {min(MAX_TURRETS, cur_t + 1)}"
+        if key == "squad":
+            cur_s = min(MAX_SQUAD_SOLDIERS, build.levels.get("squad", 0))
+            return f"Бойцов на базе: {cur_s} → {min(MAX_SQUAD_SOLDIERS, cur_s + 1)}"
+        if key == "repair":
+            max_hp = self._base_max_hp_now
+            heal = max(1, round(max_hp * BASE_REPAIR_FRACTION))
+            if self._base_hp_now is not None:
+                after = min(max_hp, self._base_hp_now + heal)
+                return f"HP базы: {self._base_hp_now} → {after}"
+            return f"+30% макс. HP (+{heal} HP)"
+        return "Станет оружием уровня"
+
     def _level_caption(self, key: str, build: PlayerBuild) -> str:
         if key in ("minigun", "rocket"):
             return f"Сейчас: {WEAPON_NAMES[build.weapon]}"
         if key == "turret":
             return f"Турелей на базе: {build.levels.get('turret', 0)} / {MAX_TURRETS}"
+        if key == "squad":
+            lvl = min(MAX_SQUAD_SOLDIERS, build.levels.get("squad", 0))
+            return f"Бойцов: {lvl} / {MAX_SQUAD_SOLDIERS}"
+        if key == "repair":
+            return f"Куплено ремонтов: {build.levels.get('repair', 0)}"
         return f"Куплено уровней: {build.levels.get(key, 0)}"

@@ -1,4 +1,3 @@
-Heavy cannon shots (shoot_cannon_0..2.wav)
-Built from a real firearm recording from The Free Firearm Sound Library (CC0 1.0 Universal):
-https://opengameart.org/content/the-free-firearm-sound-library
-Processed with pitch-down, sub-bass layer and tempo-tuned envelopes.
+Cannon (shoot_cannon_0..2.wav) and machine gun (machinegun_base.wav) sound effects
+are procedurally synthesized in src/floker/audio.py (no external samples or recordings used).
+Tempo variants are synthesized directly per fire-rate tier to preserve clean attack and decay envelopes.

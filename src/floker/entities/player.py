@@ -1,4 +1,4 @@
-"""Корабль игрока с запасом здоровья."""
+"""Корабль игрока с запасом здоровья и плавной инерцией движения."""
 
 import math
 import random
@@ -6,7 +6,10 @@ import random
 import pygame
 
 from ..constants import (
+    FPS,
     HEIGHT,
+    PLAYER_ACCEL_RESPONSE,
+    PLAYER_BRAKE_RESPONSE,
     PLAYER_HEIGHT,
     PLAYER_INVULN_MS,
     PLAYER_MAX_HP,
@@ -29,9 +32,15 @@ class Player:
         )
         self.max_hp = PLAYER_MAX_HP
         self.hp = self.max_hp
-        self.speed = PLAYER_SPEED
+        self.speed = PLAYER_SPEED  # максимальная скорость в px/кадр при базовом FPS
         self.angle = -math.pi / 2
         self.invuln_until = 0
+        # Скорость в px/с: при разгоне плавно растёт, при отпускании клавиш плавно гаснет
+        self.vx = 0.0
+        self.vy = 0.0
+        self._fx = float(self.rect.x)
+        self._fy = float(self.rect.y)
+        self._last_rect_pos = (self.rect.x, self.rect.y)
         self._cached_deg: float | None = None
         self._rotated_sprite: pygame.Surface | None = None
 
@@ -47,20 +56,54 @@ class Player:
     def is_dead(self) -> bool:
         return self.hp <= 0
 
-    def move(self, keys: pygame.key.ScancodeWrapper) -> None:
+    def velocity_per_frame(self) -> tuple[float, float]:
+        """Мгновенная скорость в px/кадр (для расчёта упреждения стрельбы врагов)."""
+        return (self.vx / FPS, self.vy / FPS)
+
+    def move(self, keys: pygame.key.ScancodeWrapper, dt_s: float = 1.0 / FPS) -> None:
+        # Если координаты rect были изменены извне (телепорт/тест/смена разрешения) — синхронизируемся
+        if (self.rect.x, self.rect.y) != self._last_rect_pos:
+            self._fx = float(self.rect.x)
+            self._fy = float(self.rect.y)
+
         dx = float(keys[pygame.K_d] or keys[pygame.K_RIGHT]) - float(
             keys[pygame.K_a] or keys[pygame.K_LEFT]
         )
         dy = float(keys[pygame.K_s] or keys[pygame.K_DOWN]) - float(
             keys[pygame.K_w] or keys[pygame.K_UP]
         )
+        target_vx = target_vy = 0.0
         if dx or dy:
             length = math.hypot(dx, dy)
-            self.rect.x += round(dx / length * self.speed)
-            self.rect.y += round(dy / length * self.speed)
-            disp = pygame.display.get_surface()
-            w, h = disp.get_size() if disp else (WIDTH, HEIGHT)
-            self.rect.clamp_ip(pygame.Rect(0, 0, w, h))
+            top_speed_px_s = self.speed * FPS
+            target_vx = dx / length * top_speed_px_s
+            target_vy = dy / length * top_speed_px_s
+
+        # Экспоненциальное сглаживание скорости: ощутимый, но лёгкий инерционный характер
+        response = PLAYER_ACCEL_RESPONSE if (dx or dy) else PLAYER_BRAKE_RESPONSE
+        blend = 1.0 - math.exp(-response * dt_s)
+        self.vx += (target_vx - self.vx) * blend
+        self.vy += (target_vy - self.vy) * blend
+
+        self._fx += self.vx * dt_s
+        self._fy += self.vy * dt_s
+        self.rect.x = round(self._fx)
+        self.rect.y = round(self._fy)
+
+        disp = pygame.display.get_surface()
+        w, h = disp.get_size() if disp else (WIDTH, HEIGHT)
+        before = (self.rect.x, self.rect.y)
+        self.rect.clamp_ip(pygame.Rect(0, 0, w, h))
+        if (self.rect.x, self.rect.y) != before:
+            # Упёрлись в край экрана — скорость в сторону стены гасится, чтобы не копить тягу
+            if self.rect.x != before[0]:
+                self.vx = 0.0
+                self._fx = float(self.rect.x)
+            if self.rect.y != before[1]:
+                self.vy = 0.0
+                self._fy = float(self.rect.y)
+        # Дробная часть _fx/_fy сохраняется между кадрами (плавное движение без микроподёргиваний)
+        self._last_rect_pos = (self.rect.x, self.rect.y)
 
     def aim_at(self, target: tuple[int, int]) -> None:
         self.angle = math.atan2(
@@ -89,12 +132,13 @@ class Player:
         fwd = (math.cos(self.angle), math.sin(self.angle))
         side = (-math.sin(self.angle), math.cos(self.angle))
 
-        # Сдвоенные сопла с пламенем и свечением
+        # Пламя двигателя откликается на тягу (ярче при разгоне)
+        thrust_mag = min(1.35, math.hypot(self.vx, self.vy) / max(1.0, self.speed * FPS) + 0.2)
         glow = get_engine_glow()
         for offset in (-6.5, 6.5):
             ex = cx - fwd[0] * 20 + side[0] * offset
             ey = cy - fwd[1] * 20 + side[1] * offset
-            flame_len = random.randint(15, 26)
+            flame_len = int((13 + 12 * thrust_mag) * random.uniform(0.85, 1.15))
             tip = (ex - fwd[0] * flame_len, ey - fwd[1] * flame_len)
             plume = [
                 (ex + side[0] * 3.2, ey + side[1] * 3.2),

@@ -13,6 +13,8 @@ CATEGORY_COLORS = {
     "damage": (255, 110, 110),
     "spread": (255, 200, 95),
     "turret": (120, 215, 255),
+    "squad": (105, 150, 255),
+    "repair": (80, 225, 185),
     "minigun": (255, 155, 85),
     "rocket": (205, 115, 255),
     "cannon": (140, 195, 255),
@@ -115,10 +117,16 @@ def draw_button(
     surface.blit(bg, rect.topleft)
 
     if icon_key:
+        from .fonts import render_text
         from .icons import draw_item_icon
 
-        draw_item_icon(surface, icon_key, (rect.left + 28, rect.centery), 30)
-        draw_text(surface, label, (rect.left + 52, rect.centery), size, tcol, bold=True, anchor="midleft", shadow=True)
+        icon_size = min(30, rect.height - 14)
+        label_img = render_text(label, size, tcol, bold=hover and enabled, shadow=True)
+        gap = 9
+        group_w = icon_size + gap + label_img.get_width()
+        start_x = rect.centerx - group_w // 2
+        draw_item_icon(surface, icon_key, (start_x + icon_size // 2, rect.centery), icon_size)
+        surface.blit(label_img, (start_x + icon_size + gap, rect.centery - label_img.get_height() // 2))
     else:
         draw_text(surface, label, rect.center, size, tcol, bold=hover and enabled, anchor="center", shadow=True)
 

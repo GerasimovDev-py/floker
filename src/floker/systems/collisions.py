@@ -5,6 +5,8 @@ import math
 from ..entities.asteroid import Asteroid
 from ..entities.buff import Buff
 from ..entities.bullet import Bullet
+from ..entities.enemy import EnemyFighter
+from ..entities.missile import BaseMissile
 from ..entities.player import Player
 
 
@@ -74,3 +76,83 @@ def handle_bullet_hits(
             collect_dead()
 
     return kills, splashes, dead_spots, impacts
+
+
+def handle_bullets_vs_enemies(
+    bullets: list[Bullet], enemies: list[EnemyFighter], now: int
+) -> tuple[list[tuple[int, int, int]], list[tuple[int, int]]]:
+    """Обрабатывает попадания снарядов игрока по истребителям (урон и ракетный сплеш).
+
+    Уничтожение трофеев и выдача кредитов централизованно выполняется в Game, чтобы каждый
+    сбитый истребитель награждался ровно один раз независимо от источника урона.
+    Возвращает (фиолетовые сплеши ракет (x, y, r), искры попаданий (x, y)).
+    """
+    splashes: list[tuple[int, int, int]] = []
+    impacts: list[tuple[int, int]] = []
+
+    for b in bullets[:]:
+        hit_enemy: EnemyFighter | None = None
+        for e in enemies:
+            if e.hp > 0 and e.collides_rect(b.rect):
+                hit_enemy = e
+                break
+        if hit_enemy is None:
+            continue
+
+        if b in bullets:
+            bullets.remove(b)
+        impacts.append(b.rect.center)
+
+        if b.is_rocket:
+            cx, cy = b.rect.center
+            r = b.splash_radius
+            for e in enemies:
+                if e.hp <= 0:
+                    continue
+                dist = math.hypot(e.x - cx, e.y - cy) if hasattr(e, "x") else math.hypot(e.rect.centerx - cx, e.rect.centery - cy)
+                if dist <= r + e.rect.width / 3:
+                    e.take_damage(b.damage, now, (cx, cy))
+            splashes.append((cx, cy, r))
+        else:
+            hit_enemy.take_damage(b.damage, now, b.rect.center)
+
+    return splashes, impacts
+
+
+def handle_bullets_vs_missiles(
+    bullets: list[Bullet], missiles: list[BaseMissile]
+) -> tuple[list[tuple[int, int, int]], list[tuple[int, int]]]:
+    """Перехват ракет фрегата снарядами игрока. Уничтожение и награды — в Game.
+
+    Возвращает (сплеши ракет (x, y, r), искры попаданий (x, y)).
+    """
+    splashes: list[tuple[int, int, int]] = []
+    impacts: list[tuple[int, int]] = []
+
+    for b in bullets[:]:
+        hit_m: BaseMissile | None = None
+        for m in missiles:
+            if m.hp > 0 and b.rect.colliderect(m.rect):
+                hit_m = m
+                break
+        if hit_m is None:
+            continue
+
+        if b in bullets:
+            bullets.remove(b)
+        impacts.append(b.rect.center)
+
+        if b.is_rocket:
+            cx, cy = b.rect.center
+            r = b.splash_radius
+            for m in missiles:
+                if m.hp <= 0:
+                    continue
+                dist = math.hypot(m.x - cx, m.y - cy)
+                if dist <= r + m.rect.width / 2:
+                    m.take_damage(b.damage)
+            splashes.append((cx, cy, r))
+        else:
+            hit_m.take_damage(b.damage)
+
+    return splashes, impacts

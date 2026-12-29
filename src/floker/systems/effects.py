@@ -46,6 +46,23 @@ class ParticleSystem:
         self.shockwaves.append({"x": x, "y": y, "r0": 6, "r1": size * (1.4 if big else 0.95), "life": 20, "max_life": 20, "color": (255, 175, 75)})
         self._trim()
 
+    def add_ship_explosion(self, x: float, y: float, big: bool = True) -> None:
+        """Взрыв вражеского корабля: огонь, искры и тёмные металлические обломки без камней."""
+        for _ in range(34 if big else 20):
+            ang = random.uniform(0, math.tau)
+            spd = random.uniform(1.5, 8.5)
+            life = random.randint(26, 54)
+            roll = random.random()
+            kind = "debris" if roll < 0.32 else ("fire" if roll < 0.72 else "spark")
+            r = random.uniform(2.0, 4.8) if kind == "debris" else random.uniform(2.2, 6.0)
+            self.particles.append({
+                "x": float(x), "y": float(y),
+                "vx": math.cos(ang) * spd, "vy": math.sin(ang) * spd,
+                "life": life, "max_life": life, "r": r, "kind": kind,
+            })
+        self.shockwaves.append({"x": x, "y": y, "r0": 8, "r1": 76 if big else 50, "life": 22, "max_life": 22, "color": (255, 115, 65)})
+        self._trim()
+
     def add_splash_explosion(self, x: float, y: float, radius: int) -> None:
         for _ in range(34):
             ang = random.uniform(0, math.tau)
@@ -129,6 +146,9 @@ class ParticleSystem:
             elif kind == "fire":
                 pygame.draw.circle(surface, (round(150 * t), round(35 * t), 10), (round(p["x"]), round(p["y"])), max(1, round(p["r"] * 2.1 * t)))
                 pygame.draw.circle(surface, (255, round(150 + 90 * t), round(70 * t)), (round(p["x"]), round(p["y"])), max(1, round(p["r"] * t)))
+            elif kind == "debris":
+                c = (round(95 * t + 25), round(105 * t + 25), round(125 * t + 25))
+                pygame.draw.circle(surface, c, (round(p["x"]), round(p["y"])), max(1, round(p["r"])))
             elif kind == "purple":
                 pygame.draw.circle(surface, (round(95 * t), 15, round(165 * t)), (round(p["x"]), round(p["y"])), max(1, round(p["r"] * 2.0 * t)))
                 pygame.draw.circle(surface, (round(205 * t), round(95 * t), 255), (round(p["x"]), round(p["y"])), max(1, round(p["r"] * t)))

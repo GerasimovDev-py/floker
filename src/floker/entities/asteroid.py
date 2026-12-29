@@ -9,10 +9,11 @@ from ..sprites import build_asteroid_sprite
 
 
 class Asteroid:
-    def __init__(self, x: int, size: int, speed: int = ASTEROID_SPEED) -> None:
+    def __init__(self, x: int, size: int, speed: float = ASTEROID_SPEED) -> None:
         self.rect = pygame.Rect(x, -size, size, size)
+        self.y = float(-size)
         self.hp = ASTEROID_HP
-        self.speed = speed
+        self.speed = float(speed)
         rng = random.Random()
 
         self._image, _ = build_asteroid_sprite(size, rng)
@@ -20,7 +21,9 @@ class Asteroid:
         self.spin = rng.uniform(-0.4, 0.4)  # медленное вращение скалы в полёте
 
     def update(self) -> None:
-        self.rect.y += self.speed
+        # Дробная накопительная координата: ускорение между волнами не съедается int-округлением Rect
+        self.y += self.speed
+        self.rect.y = round(self.y)
         self.angle = (self.angle + self.spin) % 360
 
     def is_offscreen(self, screen_height: int) -> bool:

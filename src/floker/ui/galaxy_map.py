@@ -177,7 +177,7 @@ class GalaxyMap:
                     break
         return None
 
-    def draw(self, surface: pygame.Surface, bank: int) -> None:
+    def draw(self, surface: pygame.Surface, bank: int, difficulty_label: str = "") -> None:
         w, h = surface.get_size()
         if self._bg_size != (w, h) or not self._planet_sprites:
             self._build_assets(w, h)
@@ -199,6 +199,10 @@ class GalaxyMap:
         draw_text(
             surface, f"В общем банке: {bank} кред.", (w - 26, 24), 24, (130, 225, 255), bold=True, shadow=True, anchor="topright",
         )
+        if difficulty_label:
+            draw_text(
+                surface, f"Сложность: {difficulty_label}", (26, 26), 20, (130, 220, 255), bold=True, anchor="topleft",
+            )
 
         # Маршрут между планетами (пунктир)
         positions = self._positions(w, h)

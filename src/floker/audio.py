@@ -145,50 +145,6 @@ def _synth_ambient(duration: float = 18.0) -> list[float]:
     return smooth
 
 
-def _synth_shoot(duration: float = 0.27) -> list[float]:
-    """Кинематографичный ионный бластер: полосно-ограниченные гармоники, резонансный свип и суб-удар.
-
-    Гармоники считаются аддитивно (без алиасинга), поэтому звук не похож на 8-битную пищалку.
-    """
-    rng = random.Random(11)
-    n = int(duration * SR)
-    out = []
-    phase = 0.0
-    sub_phase = 0.0
-    filt = _BiquadLP(3000.0, 2.6, SR)
-    # Веса гармоник с акцентом на низкие и средние (тёплое аналоговое ядро ионного заряда)
-    weights = [(k, 1.0 / (k ** 1.45) * (1.35 if k in (2, 3) else 1.0)) for k in range(1, 9)]
-
-    for i in range(n):
-        t = i / SR
-        # Двухстадийное падение тона ионного разряда
-        freq = 95.0 + 1150.0 * math.exp(-t * 32.0) + 180.0 * math.exp(-t * 7.5)
-        phase += math.tau * freq / SR
-
-        harmonic_core = sum(w * math.sin(k * phase) for k, w in weights)
-        # Металлический ионный призвук на самом старте
-        ion_edge = math.sin(phase * 1.5) * math.sin(phase * 2.03) * math.exp(-t * 22.0) * 0.45
-
-        # Резонансный свип фильтра по шуму — «воздух» и хлопок энергетического импульса
-        f_cut = 300.0 + 3800.0 * math.exp(-t * 26.0)
-        if i % 32 == 0:
-            filt.set_params(f_cut, 2.8, SR)
-        whoosh = filt.process(rng.uniform(-1.0, 1.0)) * math.exp(-t * 14.0) * 1.6
-
-        # Плотный суб-удар
-        sub_f = 46.0 + 105.0 * math.exp(-t * 42.0)
-        sub_phase += math.tau * sub_f / SR
-        sub = math.sin(sub_phase) * math.exp(-t * 13.0) * 1.15
-
-        attack = min(1.0, t / 0.0025)
-        env = attack * math.exp(-t * 10.5)
-        tail_fade = min(1.0, (duration - t) / 0.03)
-        # Мягкая ламповая теплота без цифрового перегруза
-        sample = (harmonic_core * 0.55 + ion_edge + whoosh * 0.8 + sub) * env * tail_fade
-        out.append(math.tanh(sample * 1.25))
-    return out
-
-
 def _synth_explosion(duration: float = 0.85) -> list[float]:
     """Многослойный взрыв с частотно-независимыми фильтрами (работает на любой частоте SR)."""
     rng = random.Random(42)
@@ -299,39 +255,150 @@ def _synth_rocket_launch(duration: float = 0.55) -> list[float]:
     return out
 
 
-def _build_mg_base_from_cannon(cannon_wav: Path) -> list[float]:
-    """Из реального выстрела пушки делает сухой короткий треск пулемёта (убираем длинный суб-бум)."""
-    mono = _read_wav_mono(cannon_wav)
-    sr = SR
+def _synth_cannon_shot(duration: float = 0.28, seed: int = 7, pitch_mult: float = 1.0) -> list[float]:
+    """Тяжёлая пушка: плотный низкий удар, тёплый энергетический разряд и короткий фильтрованный хлопок.
+
+    Длительность задаётся напрямую в синтезаторе, поэтому огибающая никогда не обрезается
+    на середине (раньше темп-варианты просто вырезали первые миллисекунды — отсюда треск).
+    """
+    rng = random.Random(seed)
+    n = max(64, int(duration * SR))
     out = []
-    prev_in = 0.0
-    prev_out = 0.0
-    # ВЧ-полосовая очистка от низкого саб-бума пушки, оставляем резкий хлопок ствола
-    rc_alpha = math.exp(-math.tau * 240.0 / sr)
-    take_len = int(len(mono) * 0.42)
-    for i in range(take_len):
-        idx = i * 1.22
-        pos = int(idx)
-        if pos + 1 >= len(mono):
-            break
-        x = mono[pos] * (1 - (idx - pos)) + mono[pos + 1] * (idx - pos)
-        hp = rc_alpha * (prev_out + x - prev_in)
-        prev_in, prev_out = x, hp
-        t = i / sr
-        env = math.exp(-t * 34.0)
-        out.append(hp * env)
-    dur = len(out) / sr
-    tail_n = int(0.02 * sr)
-    for j in range(min(tail_n, len(out))):
-        out[-1 - j] *= 0.5 - 0.5 * math.cos(math.pi * j / tail_n)
+    phase_sub = 0.0
+    phase_core = 0.0
+    blast_lp = _BiquadLP(3000.0, 1.1, SR)
+    click_lp = _BiquadLP(3600.0, 0.85, SR)
+
+    for i in range(n):
+        t = i / SR
+        attack = min(1.0, t / 0.0022)
+        tail = min(1.0, max(0.0, (duration - t) / min(0.035, duration * 0.3))) ** 2
+        env = attack * tail
+
+        # Суб-удар корпуса пушки: глубокий и округлый, без сверхнизкого гула
+        sub_f = (46.0 + 128.0 * math.exp(-t * 38.0)) * pitch_mult
+        phase_sub += math.tau * sub_f / SR
+        punch = math.sin(phase_sub) * math.exp(-t * 13.5) * 0.95
+        punch += math.sin(2.0 * phase_sub) * math.exp(-t * 27.0) * 0.2
+
+        # Среднечастотное ядро разряда (плавный свип 640 -> 115 Гц, мягкие нечётные/чётные гармоники)
+        core_f = (112.0 + 535.0 * math.exp(-t * 23.0)) * pitch_mult
+        phase_core += math.tau * core_f / SR
+        core = (math.sin(phase_core) + 0.28 * math.sin(2.0 * phase_core) + 0.1 * math.sin(3.0 * phase_core))
+        core *= math.exp(-t * 15.5) * 0.38
+
+        # Воздушный хлопок: шум с падающей частотой среза (не свистит и не шипит на ВЧ)
+        if i % 32 == 0:
+            blast_lp.set_params(250.0 + 2900.0 * math.exp(-t * 28.0), 1.05, SR)
+        blast = blast_lp.process(rng.uniform(-1.0, 1.0)) * math.exp(-t * 21.0) * 1.35
+
+        # Короткая механическая лязг-атака затвора в первые миллисекунды
+        click = click_lp.process(rng.uniform(-1.0, 1.0)) * math.exp(-t * 210.0) * 0.5
+
+        out.append(math.tanh((punch + core + blast + click) * env * 1.05))
     return out
 
 
-_ASSET_VERSION = "5"
+def _synth_machinegun_shot(duration: float = 0.062, seed: int = 23, pitch_mult: float = 1.0) -> list[float]:
+    """Пулемётный выстрел: плотный короткий удар ствола + мягкая механика затвора без резкого шипения."""
+    rng = random.Random(seed)
+    n = max(48, int(duration * SR))
+    out = []
+    phase = 0.0
+    body_lp = _BiquadLP(1600.0, 1.25, SR)
+    crack_lp = _BiquadLP(3900.0, 0.8, SR)
+    tail_fade_s = min(0.016, duration * 0.25)
+
+    for i in range(n):
+        t = i / SR
+        attack = min(1.0, t / 0.0009)
+        tail = min(1.0, max(0.0, (duration - t) / tail_fade_s))
+        env = attack * tail
+
+        # Плотный средне-низкий «ток» вместо тонкого писка
+        f_thump = (82.0 + 125.0 * math.exp(-t * 95.0)) * pitch_mult
+        phase += math.tau * f_thump / SR
+        thump = (math.sin(phase) + 0.24 * math.sin(2.0 * phase)) * math.exp(-t * 52.0) * 0.95
+
+        # Корпус порохового/газового удара в тёплой полосе 300–1800 Гц
+        if i % 24 == 0:
+            body_lp.set_params(420.0 + 1500.0 * math.exp(-t * 75.0), 1.3, SR)
+        body = body_lp.process(rng.uniform(-1.0, 1.0)) * math.exp(-t * 50.0) * 1.5
+
+        # Короткий контролируемый щелчок выстрела, приглушённый фильтром (не режет уши)
+        crack = crack_lp.process(rng.uniform(-1.0, 1.0)) * math.exp(-t * 240.0) * 0.42
+
+        # Едва слышный металлический отклик затвора для механической характерности
+        clack = (
+            math.sin(math.tau * 1320.0 * pitch_mult * t) * math.exp(-t * 250.0) * 0.08
+            + math.sin(math.tau * 2060.0 * pitch_mult * t) * math.exp(-t * 320.0) * 0.05
+        )
+
+        out.append(math.tanh((thump + body + crack + clack) * env * 1.1))
+    return out
+
+
+def _synth_enemy_shot(duration: float = 0.12, seed: int = 51) -> list[float]:
+    """Чужеродный энергетический разряд вражеского истребителя: короткий резкий FM-импульс без высокого писка."""
+    rng = random.Random(seed)
+    n = int(duration * SR)
+    lp = _BiquadLP(2600.0, 1.0, SR)
+    out = []
+    phase = 0.0
+    for i in range(n):
+        t = i / SR
+        freq = 230.0 + 980.0 * math.exp(-t * 24.0)
+        phase += math.tau * freq / SR
+        carrier = math.sin(phase + 1.8 * math.sin(phase * 1.62)) + 0.25 * math.sin(2.0 * phase)
+        snap = lp.process(rng.uniform(-1.0, 1.0)) * math.exp(-t * 95.0) * 0.55
+        env = min(1.0, t / 0.0018) * math.exp(-t * 24.0)
+        tail = min(1.0, max(0.0, (duration - t) / 0.018))
+        out.append(math.tanh((carrier * 0.7 + snap) * env * tail * 1.1))
+    return out
+
+
+def _synth_gunshot(duration: float = 0.11, seed: int = 71, brightness: float = 1.0) -> list[float]:
+    """Звук боевого огнестрельного выстрела: сухой резкий хлопок, пороховой удар и короткий гул корпуса (без писка бластера)."""
+    rng = random.Random(seed)
+    n = int(duration * SR)
+    blast_lp = _BiquadLP(2200.0 * brightness, 1.15, SR)
+    crack_lp = _BiquadLP(5600.0 * brightness, 0.8, SR)
+    hp_prev_in = hp_prev_out = 0.0
+    hp_alpha = math.exp(-math.tau * 520.0 / SR)
+    out = []
+    phase_sub = 0.0
+
+    for i in range(n):
+        t = i / SR
+        attack = min(1.0, t / 0.00045)  # мгновенная, но без щелчка атака 0.45 мс
+        tail = min(1.0, max(0.0, (duration - t) / 0.012)) ** 1.5
+        env = attack * tail
+
+        # Резкий выстрел «бах»: шумовой фронт с быстрым спадом и отсечением гула ниже 500 Гц
+        raw_crack = crack_lp.process(rng.uniform(-1.0, 1.0))
+        hp = hp_alpha * (hp_prev_out + raw_crack - hp_prev_in)
+        hp_prev_in, hp_prev_out = raw_crack, hp
+        crack = hp * math.exp(-t * 230.0) * 2.2
+
+        # Пороховая волна/корпус выстрела: полоса падает 2400 -> 280 Гц за первые миллисекунды
+        if i % 32 == 0:
+            blast_lp.set_params(280.0 + 2100.0 * math.exp(-t * 65.0), 1.2, SR)
+        blast = blast_lp.process(rng.uniform(-1.0, 1.0)) * math.exp(-t * 42.0) * 2.4
+
+        # Низкий удар стрелкового ствола (очень короткий, не свип бластера)
+        f = 62.0 + 95.0 * math.exp(-t * 85.0)
+        phase_sub += math.tau * f / SR
+        thump = math.sin(phase_sub) * math.exp(-t * 58.0) * 0.75
+
+        out.append(math.tanh((crack + blast + thump) * env * 1.15))
+    return out
+
+
+_ASSET_VERSION = "6"
 
 
 def ensure_audio_assets() -> Path:
-    """Обновляет синтезированные WAV при смене версии (реальные сэмплы лазеров не трогает)."""
+    """Обновляет синтезированные WAV при смене версии."""
     audio_dir = _project_audio_dir()
     version_file = audio_dir / ".version"
     need_regen = not version_file.exists() or version_file.read_text(encoding="utf-8") != _ASSET_VERSION
@@ -342,114 +409,78 @@ def ensure_audio_assets() -> Path:
         "buff.wav": (lambda: _synth_buff(), 0.62),
         "ui_click.wav": (lambda: _synth_ui_click(), 0.38),
         "rocket_launch.wav": (lambda: _synth_rocket_launch(), 0.7),
+        "shoot_cannon_0.wav": (lambda: _synth_cannon_shot(0.28, seed=7, pitch_mult=1.0), 0.86),
+        "shoot_cannon_1.wav": (lambda: _synth_cannon_shot(0.28, seed=19, pitch_mult=0.97), 0.86),
+        "shoot_cannon_2.wav": (lambda: _synth_cannon_shot(0.28, seed=31, pitch_mult=1.03), 0.86),
+        "machinegun_base.wav": (lambda: _synth_machinegun_shot(0.062, seed=23, pitch_mult=1.0), 0.85),
     }
     for name, (synth, peak) in files.items():
         target = audio_dir / name
         if need_regen or not target.exists():
             _write_wav(target, synth(), peak)
 
-    mg_path = audio_dir / "machinegun_base.wav"
-    cannon0 = audio_dir / "shoot_cannon_0.wav"
-    if (need_regen or not mg_path.exists()) and cannon0.exists():
-        _write_wav(mg_path, _build_mg_base_from_cannon(cannon0), 0.85)
-
     version_file.write_text(_ASSET_VERSION, encoding="utf-8")
     return audio_dir
 
 
-# Пресеты темпа: (минимальная задержка выстрела мс, скорость/тон, длительность с)
-# Длительность каждого пресета чуть меньше интервала между выстрелами -> звук ложится ровно в темп
+# Пресеты темпа тяжёлой пушки: (минимальная задержка выстрела мс, длительность звука с).
+# Звук синтезируется сразу нужной длины с полной огибающей и без повышения тона в «писк».
 _SHOOT_TEMPO_TIERS = [
-    (330, 0.88, 0.33),
-    (230, 1.00, 0.24),
-    (145, 1.18, 0.15),
-    (90, 1.40, 0.095),
-    (52, 1.65, 0.06),
-    (0, 1.92, 0.036),
+    (330, 0.29),
+    (230, 0.235),
+    (145, 0.18),
+    (90, 0.135),
+    (52, 0.105),
+    (0, 0.082),
 ]
-
-
-def _resample_segment(samples: list[float], out_count: int) -> list[float]:
-    """Линейная интерполяция: меняет и высоту тона, и длительность звука."""
-    src_n = len(samples)
-    if src_n < 2 or out_count <= 0:
-        return [0.0] * max(0, out_count)
-    ratio = (src_n - 1) / max(1, out_count - 1)
-    out = []
-    for i in range(out_count):
-        pos = i * ratio
-        j = int(pos)
-        if j + 1 >= src_n:
-            out.append(samples[-1])
-        else:
-            f = pos - j
-            out.append(samples[j] * (1 - f) + samples[j + 1] * f)
-    return out
-
-
-def _read_wav_mono(path: Path) -> list[float]:
-    with wave.open(str(path), "rb") as wf:
-        n_ch = wf.getnchannels()
-        pcm = array("h", wf.readframes(wf.getnframes()))
-    if n_ch == 1:
-        return [v / 32768.0 for v in pcm]
-    frames = len(pcm) // n_ch
-    return [sum(pcm[i * n_ch : (i + 1) * n_ch]) / (32768.0 * n_ch) for i in range(frames)]
 
 
 _MG_TEMPO_TIERS = [
-    (65, 1.0, 0.072),
-    (45, 1.1, 0.048),
-    (30, 1.2, 0.032),
-    (0, 1.35, 0.022),
+    (65, 0.060),
+    (45, 0.046),
+    (30, 0.034),
+    (0, 0.025),
 ]
 
 
-def _build_tempo_variants(
-    bases: list[list[float]], tiers: list[tuple[int, float, float]] | None = None
-) -> list[list[pygame.mixer.Sound]]:
-    """Для каждого исходного сэмпла строит скоростные версии под разный темп стрельбы.
-
-    Длительность каждого варианта подобрана чуть меньше соответствующего интервала
-    между выстрелами, поэтому при стаках скорострельности выстрелы не превращаются в кашу.
-    """
+def _samples_to_sound(samples: list[float], peak: float = 0.85) -> pygame.mixer.Sound:
+    """Конвертирует список float-сэмплов в моно/стерео Sound текущего микшера."""
     init = pygame.mixer.get_init()
     channels = init[2] if init else 2
+    max_val = max((abs(v) for v in samples), default=1.0) or 1.0
+    pcm = array(
+        "h", (int(max(-32767, min(32767, round(v / max_val * peak * 32767)))) for v in samples)
+    )
+    raw = pcm.tobytes()
+    if channels == 2:
+        st = array("h", [0] * (len(pcm) * 2))
+        st[0::2] = pcm
+        st[1::2] = pcm
+        raw = st.tobytes()
+    return pygame.mixer.Sound(buffer=raw)
+
+
+def _build_cannon_tiers() -> list[list[pygame.mixer.Sound]]:
     tiers_out: list[list[pygame.mixer.Sound]] = []
-    tiers = tiers or _SHOOT_TEMPO_TIERS
+    for ti, (_, dur_s) in enumerate(_SHOOT_TEMPO_TIERS):
+        variants = [
+            _samples_to_sound(_synth_cannon_shot(dur_s, seed=100 + ti * 13 + vi * 29, pitch_mult=0.97 + vi * 0.03), 0.86)
+            for vi in range(3)
+        ]
+        tiers_out.append(variants)
+    return tiers_out
 
-    for _, rate, dur_s in tiers:
-        tier_sounds: list[pygame.mixer.Sound] = []
-        for base in bases:
-            natural_n = int(len(base) / rate)
-            stretched = _resample_segment(base, natural_n)
-            out_n = max(16, int(dur_s * SR))
-            clip = list(stretched[:out_n])
-            if len(clip) < out_n:
-                clip.extend([0.0] * (out_n - len(clip)))
 
-            # Плавный косинусный спад в последних 20% — без щелчков
-            fade_n = max(8, int(out_n * 0.2))
-            for j in range(fade_n):
-                t = j / fade_n
-                clip[out_n - 1 - j] *= 0.5 + 0.5 * math.cos(math.pi * t)
-            # Мягкая микроатака 1.5 мс
-            attack_n = max(2, int(0.0015 * SR))
-            for j in range(min(attack_n, out_n)):
-                clip[j] *= j / attack_n
-
-            peak = max((abs(v) for v in clip), default=1.0) or 1.0
-            pcm = array(
-                "h", (int(max(-32767, min(32767, round(v / peak * 0.85 * 32767)))) for v in clip)
+def _build_machinegun_tiers() -> list[list[pygame.mixer.Sound]]:
+    tiers_out: list[list[pygame.mixer.Sound]] = []
+    for ti, (_, dur_s) in enumerate(_MG_TEMPO_TIERS):
+        variants = [
+            _samples_to_sound(
+                _synth_machinegun_shot(dur_s, seed=300 + ti * 17 + vi * 41, pitch_mult=0.95 + vi * 0.033), 0.82
             )
-            raw = pcm.tobytes()
-            if channels == 2:
-                st = array("h", [0] * (len(pcm) * 2))
-                st[0::2] = pcm
-                st[1::2] = pcm
-                raw = st.tobytes()
-            tier_sounds.append(pygame.mixer.Sound(buffer=raw))
-        tiers_out.append(tier_sounds)
+            for vi in range(4)
+        ]
+        tiers_out.append(variants)
     return tiers_out
 
 
@@ -465,6 +496,11 @@ class SoundManager:
         self._shoot_rot: list[int] = [0] * len(_SHOOT_TEMPO_TIERS)
         self._mg_tiers: list[list[pygame.mixer.Sound]] = []
         self._mg_rot: list[int] = [0] * len(_MG_TEMPO_TIERS)
+        self._enemy_shot_sounds: list[pygame.mixer.Sound] = []
+        self._enemy_shot_rot = 0
+        self._missile_launch_snd: pygame.mixer.Sound | None = None
+        self._gunshot_sounds: list[pygame.mixer.Sound] = []
+        self._gunshot_rot = 0
         self._music_loaded = False
 
         try:
@@ -480,20 +516,20 @@ class SoundManager:
             ):
                 self._sounds[key] = pygame.mixer.Sound(str(audio_dir / filename))
 
-            mg_base_path = audio_dir / "machinegun_base.wav"
-            if mg_base_path.exists():
-                self._mg_tiers = _build_tempo_variants([_read_wav_mono(mg_base_path)], _MG_TEMPO_TIERS)
+            # Новые пулемёт и базовая пушка — собственный синтез для каждого темпа и 3–4 варианта тембра
+            self._mg_tiers = _build_machinegun_tiers()
+            self._shoot_tiers = _build_cannon_tiers()
+            self._enemy_shot_sounds = [
+                _samples_to_sound(_synth_enemy_shot(0.12, seed=51 + vi * 17), 0.8) for vi in range(3)
+            ]
 
-            # Базовые выстрелы тяжёлой пушки: реальная запись с пониженным тоном + низкий суб-удар
-            bases: list[list[float]] = []
-            for i in range(3):
-                p = audio_dir / f"shoot_cannon_{i}.wav"
-                if p.exists():
-                    bases.append(_read_wav_mono(p))
-            if not bases:
-                bases = [_synth_shoot()]
-            self._shoot_tiers = _build_tempo_variants(bases)
-
+            self._gunshot_sounds = [
+                _samples_to_sound(
+                    _synth_gunshot(0.105, seed=71 + vi * 23, brightness=0.92 + vi * 0.04), 0.84
+                )
+                for vi in range(5)
+            ]
+            self._missile_launch_snd = pygame.mixer.Sound(str(audio_dir / "rocket_launch.wav"))
             self._music_path = str(audio_dir / "ambient_menu.wav")
             self.available = True
         except (pygame.error, OSError):
@@ -504,15 +540,21 @@ class SoundManager:
 
     def set_sfx_volume(self, volume: float) -> None:
         self.sfx_volume = max(0.0, min(1.0, volume))
-        factors = {"explosion": 0.85, "buff": 0.85, "ui_click": 0.75, "rocket": 0.72}
+        factors = {"explosion": 0.8, "buff": 0.8, "ui_click": 0.7, "rocket": 0.62}
         for key, snd in self._sounds.items():
             snd.set_volume(self.sfx_volume * factors.get(key, 1.0))
         for tier in self._shoot_tiers:
             for snd in tier:
-                snd.set_volume(self.sfx_volume * 0.85)
+                snd.set_volume(self.sfx_volume * 0.62)
         for tier in self._mg_tiers:
             for snd in tier:
-                snd.set_volume(self.sfx_volume * 0.8)
+                snd.set_volume(self.sfx_volume * 0.46)
+        for snd in self._enemy_shot_sounds:
+            snd.set_volume(self.sfx_volume * 0.34)
+        if self._missile_launch_snd is not None:
+            self._missile_launch_snd.set_volume(self.sfx_volume * 0.42)
+        for snd in self._gunshot_sounds:
+            snd.set_volume(self.sfx_volume * 0.30)
 
     def set_music_volume(self, volume: float) -> None:
         self.music_volume = max(0.0, min(1.0, volume))
@@ -527,7 +569,7 @@ class SoundManager:
         if not (self.available and self.sfx_volume > 0) or not self._shoot_tiers:
             return
         tier_idx = len(self._shoot_tiers) - 1
-        for i, (min_delay, _, _) in enumerate(_SHOOT_TEMPO_TIERS):
+        for i, (min_delay, _) in enumerate(_SHOOT_TEMPO_TIERS):
             if shoot_delay >= min_delay:
                 tier_idx = i
                 break
@@ -541,7 +583,7 @@ class SoundManager:
         if not (self.available and self.sfx_volume > 0) or not self._mg_tiers:
             return
         tier_idx = len(self._mg_tiers) - 1
-        for i, (min_delay, _, _) in enumerate(_MG_TEMPO_TIERS):
+        for i, (min_delay, _) in enumerate(_MG_TEMPO_TIERS):
             if shoot_delay >= min_delay:
                 tier_idx = i
                 break
@@ -549,6 +591,25 @@ class SoundManager:
         rot = self._mg_rot[tier_idx]
         self._mg_rot[tier_idx] = (rot + 1) % len(tier)
         tier[rot].play()
+
+    def play_enemy_shoot(self) -> None:
+        """Выстрел вражеского истребителя (тихий, отличный по тембру от оружия игрока)."""
+        if self.available and self.sfx_volume > 0 and self._enemy_shot_sounds:
+            snd = self._enemy_shot_sounds[self._enemy_shot_rot]
+            self._enemy_shot_rot = (self._enemy_shot_rot + 1) % len(self._enemy_shot_sounds)
+            snd.play()
+
+    def play_soldier_shoot(self) -> None:
+        """Очередь/выстрел автомата оперативной группы — огнестрельный хлопок, а не бластер."""
+        if self.available and self.sfx_volume > 0 and self._gunshot_sounds:
+            snd = self._gunshot_sounds[self._gunshot_rot]
+            self._gunshot_rot = (self._gunshot_rot + 1) % len(self._gunshot_sounds)
+            snd.play()
+
+    def play_missile_launch(self) -> None:
+        """Свист уходящей по базе ракеты фрегата (тише ракетницы игрока)."""
+        if self.available and self.sfx_volume > 0 and self._missile_launch_snd is not None:
+            self._missile_launch_snd.play()
 
     def play_rocket(self) -> None:
         if self.available and self.sfx_volume > 0:

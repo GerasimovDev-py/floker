@@ -10,6 +10,12 @@ _ship_sprite: pygame.Surface | None = None
 _engine_glow: pygame.Surface | None = None
 _bolt_base: pygame.Surface | None = None
 _bolt_rot_cache: dict[int, pygame.Surface] = {}
+_enemy_ship_sprite: pygame.Surface | None = None
+_enemy_bolt_base: pygame.Surface | None = None
+_enemy_bolt_rot_cache: dict[int, pygame.Surface] = {}
+_frigate_ship_sprite: pygame.Surface | None = None
+_frigate_turret_sprite: pygame.Surface | None = None
+_soldier_sprites: dict[bool, pygame.Surface] = {}
 _buff_sprite: pygame.Surface | None = None
 _buff_glow: pygame.Surface | None = None
 
@@ -143,17 +149,18 @@ def get_bolt_sprite(angle_deg: float) -> pygame.Surface:
     """Энергетический лазерный болт с ореолом (аддитивный блендинг)."""
     global _bolt_base
     if _bolt_base is None:
-        ss = 3
-        w, h = 28, 44
+        ss = 4
+        w, h = 18, 30
         base = pygame.Surface((w * ss, h * ss))
         base.fill((0, 0, 0))
+        # Компактный снаряд реального масштаба относительно истребителя: яркий стержень и тонкий ореол
         layers = [
-            (24, 40, (26, 4, 1)),
-            (19, 34, (58, 9, 2)),
-            (14, 28, (125, 22, 6)),
-            (10, 23, (220, 55, 15)),
-            (7, 19, (255, 130, 50)),
-            (4, 14, (255, 240, 210)),
+            (13, 27, (28, 5, 1)),
+            (10, 24, (72, 13, 3)),
+            (7, 20, (165, 32, 8)),
+            (4.6, 16, (245, 78, 20)),
+            (2.8, 12, (255, 165, 65)),
+            (1.8, 9, (255, 246, 215)),
         ]
         for bw, bh, color in layers:
             rect = pygame.Rect(0, 0, round(bw * ss), round(bh * ss))
@@ -166,6 +173,322 @@ def get_bolt_sprite(angle_deg: float) -> pygame.Surface:
         # Болт нарисован с остриём вверх (-90°): переводим математический угол в поворот pygame
         _bolt_rot_cache[key] = pygame.transform.rotozoom(_bolt_base, -key - 90, 1.0)
     return _bolt_rot_cache[key]
+
+
+def get_enemy_light_sprite() -> pygame.Surface:
+    """Лёгкий вражеский истребитель по референсу `example/example_enemy_light.png`.
+
+    Палитра и силуэт повторяют референс: узкий длинный серый корпус, красные силовые рельсы
+    и задние крылья-стабилизаторы, квадратный стальной нос в цвет корпуса и тёмный хвостовой блок сопла. Прозрачный фон,
+    нос направлен вверх (как у спрайта игрока), поворот выполняется при отрисовке.
+    Размер холста: 64x96, центр вращения — (32, 48), сопло находится на y=82.
+    """
+    global _enemy_ship_sprite
+    if _enemy_ship_sprite is not None:
+        return _enemy_ship_sprite
+
+    ss = 3
+    w, h = 64, 96
+    surf = pygame.Surface((w * ss, h * ss), pygame.SRCALPHA)
+
+    def sc(pts):
+        return [(round(x * ss), round(y * ss)) for x, y in pts]
+
+    def mirror(pts):
+        return [(w - x, y) for x, y in pts]
+
+    outline = (22, 20, 28)
+    # Квадратный плоский нос без белого конуса — переходит в ширину корпуса
+    hull_poly = [(28, 8), (36, 8), (38.5, 13), (39, 56), (36, 78), (28, 78), (25, 56), (25.5, 13)]
+
+    # Дальние тёмные контуры крыльев и пушечных гондол
+    fin_l = [(25, 62), (13, 69), (10, 53), (14, 42), (19, 55)]
+    fin_r = mirror(fin_l)
+    for fin in (fin_l, fin_r):
+        pygame.draw.polygon(surf, (52, 18, 26), sc(fin))
+        pygame.draw.polygon(surf, outline, sc(fin), width=ss)
+
+    # Алая светлая панель на внешней грани крыла (стилистика красных рельсов референса)
+    for side_s in (1, -1):
+        pts = [(32 + side_s * (32 - x), y) for x, y in [(14, 62), (12, 53), (15, 46), (18, 58)]]
+        pygame.draw.polygon(surf, (216, 38, 48), sc(pts))
+
+    # Боковые стволы в коротких металлических гондолах на крыльях
+    for bx in (15.5, 48.5):
+        pygame.draw.rect(surf, (54, 60, 72), (round((bx - 2.5) * ss), 45 * ss, round(5 * ss), 23 * ss), border_radius=ss)
+        pygame.draw.rect(surf, (126, 136, 150), (round((bx - 1.4) * ss), 45 * ss, max(ss, round(2.2 * ss)), 21 * ss))
+        pygame.draw.rect(surf, (24, 27, 35), (round((bx - 2) * ss), 42 * ss, round(4 * ss), round(4.5 * ss)), border_radius=ss)
+
+    # Поперечный тёмный силовой блок хвоста
+    tail_block = [(20, 69), (44, 69), (42, 81), (22, 81)]
+    pygame.draw.polygon(surf, (42, 47, 58), sc(tail_block))
+    pygame.draw.polygon(surf, outline, sc(tail_block), width=ss)
+    pygame.draw.line(surf, (128, 138, 152), (23 * ss, 71 * ss), (41 * ss, 71 * ss), ss)
+
+    # Цилиндрический металлический фюзеляж с направленным освещением и маской силуэта
+    hull_layer = pygame.Surface((w * ss, h * ss), pygame.SRCALPHA)
+    for x in range(23 * ss, 41 * ss):
+        lx = x / ss
+        highlight = math.exp(-((lx - 29.5) ** 2) / 8.0)
+        shade = 0.50 + 0.48 * highlight
+        col = (round(205 * shade), round(212 * shade), round(222 * shade), 255)
+        pygame.draw.line(hull_layer, col, (x, 8 * ss), (x, 80 * ss))
+    mask = pygame.Surface((w * ss, h * ss), pygame.SRCALPHA)
+    pygame.draw.polygon(mask, (255, 255, 255, 255), sc(hull_poly))
+    hull_layer.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+    surf.blit(hull_layer, (0, 0))
+
+    # Плоская стальная лицевая плита носа в тон корпусу — без белого конуса и без резкой отдельной границы
+    nose_plate = [(27.5, 9), (36.5, 9), (37.4, 22), (26.6, 22)]
+    pygame.draw.polygon(surf, (112, 122, 138), sc(nose_plate))
+    pygame.draw.line(surf, (176, 186, 200), (28.5 * ss, 10.2 * ss), (35.5 * ss, 10.2 * ss), ss)
+
+    # Тёмно-серые центральные бронеплиты перетекают прямо в носовую плиту (плоский верх)
+    spine = [(28.5, 14.5), (35.5, 14.5), (35.5, 67), (32, 72), (28.5, 67)]
+    pygame.draw.polygon(surf, (74, 80, 92), sc(spine))
+    pygame.draw.polygon(surf, (38, 42, 52), sc(spine), width=ss)
+    pygame.draw.line(surf, (158, 168, 182), (30.2 * ss, 15.5 * ss), (30.2 * ss, 65 * ss), ss)
+    for py in (28, 38, 51, 63):
+        pygame.draw.line(surf, (42, 46, 56), (28.5 * ss, py * ss), (35.5 * ss, py * ss), ss)
+
+    # Красные бронированные рельсы доходят до квадратных углов носа и связывают его с корпусом
+    rail_l = [(25.8, 11.5), (28.6, 12.5), (28.2, 67), (25.2, 61)]
+    rail_r = mirror(rail_l)
+    for rail in (rail_l, rail_r):
+        pygame.draw.polygon(surf, (204, 32, 42), sc(rail))
+        pygame.draw.polygon(surf, (104, 20, 28), sc(rail), width=max(1, round(ss * 0.8)))
+
+    # Красный визор/сенсор на плоском носу
+    visor = [(32, 18.5), (34.6, 22.5), (32, 24.5), (29.4, 22.5)]
+    pygame.draw.polygon(surf, (255, 66, 72), sc(visor))
+    pygame.draw.circle(surf, (255, 200, 190), (31 * ss, 26 * ss), max(1, ss // 2))
+
+    # Обводка фюзеляжа и сопло с горячим внутренним контуром
+    pygame.draw.polygon(surf, outline, sc(hull_poly), width=ss)
+    pygame.draw.rect(surf, (32, 36, 45), (26 * ss, 78 * ss, 12 * ss, 6 * ss), border_radius=ss)
+    pygame.draw.rect(surf, (140, 150, 164), (26 * ss, 78 * ss, 12 * ss, 2 * ss))
+    pygame.draw.circle(surf, (255, 176, 48), (32 * ss, 83 * ss), round(3.5 * ss))
+
+    _enemy_ship_sprite = pygame.transform.smoothscale(surf, (w, h))
+    return _enemy_ship_sprite
+
+
+def get_enemy_frigate_sprite() -> pygame.Surface:
+    """Тяжёлый штурмовой фрегат по `example/example_enemy_fregat.png` (прозрачный фон, нос вверх).
+
+    Холст 128x136, центр (64, 68). Широкие красно-чёрные крылья с белыми полосами,
+    два серых дорсальных двигателя/шпора с красными огнями и тяжёлый центральный бронекорпус.
+    """
+    global _frigate_ship_sprite
+    if _frigate_ship_sprite is not None:
+        return _frigate_ship_sprite
+
+    ss = 3
+    w, h = 128, 136
+    surf = pygame.Surface((w * ss, h * ss), pygame.SRCALPHA)
+    outline = (18, 20, 28)
+
+    def sc(seq):
+        return [(round(x * ss), round(y * ss)) for x, y in seq]
+
+    def mirror(seq):
+        return [(w - x, y) for x, y in seq]
+
+    def poly(seq, fill, border=outline, bw: float = 1.8):
+        pygame.draw.polygon(surf, fill, sc(seq))
+        if border is not None and bw > 0:
+            pygame.draw.polygon(surf, border, sc(seq), width=max(1, round(bw * ss)))
+
+    # Широкие тяжёлые крылья (тёмная броневая основа + красные плиты)
+    wing_l = [(58, 22), (32, 27), (12, 66), (4, 108), (26, 105), (54, 88)]
+    wing_r = mirror(wing_l)
+    for wing in (wing_l, wing_r):
+        poly(wing, (48, 53, 62))
+
+    red_wing_l = [(51, 31), (31, 36), (16, 74), (11, 101), (26, 99), (49, 84)]
+    for wing in (red_wing_l, mirror(red_wing_l)):
+        poly(wing, (198, 30, 42), (88, 16, 26), 1.2)
+
+    # Белые опознавательные полосы на внешних красных крыльях (признак референса)
+    for stripe in (
+        [(19, 73), (23, 70), (19, 95), (15, 97)],
+        [(26, 68), (29.5, 66), (25.5, 92), (22, 94)],
+    ):
+        for seq in (stripe, mirror(stripe)):
+            poly(seq, (232, 236, 242), None, 0)
+
+    # Чёрные броне-вставки ближе к корпусу и верхние аэродинамические рогульки
+    for inner in (
+        [(50, 28), (42, 34), (29, 76), (34, 86), (50, 78)],
+        mirror([(50, 28), (42, 34), (29, 76), (34, 86), (50, 78)]),
+    ):
+        poly(inner, (38, 42, 50), (20, 23, 30), 1.0)
+
+    # Два серых продольных двигателя-шпора с красной кромкой и сигнальными огнями
+    for spine_l in (
+        [(45, 12), (56, 12), (57, 74), (43, 74)],
+        mirror([(45, 12), (56, 12), (57, 74), (43, 74)]),
+    ):
+        poly(spine_l, (72, 78, 90), outline, 1.8)
+    # Светлые грани цилиндрических шпор
+    poly([(47, 15), (51, 15), (51.5, 70), (46, 70)], (150, 158, 172), None, 0)
+    poly(mirror([(47, 15), (51, 15), (51.5, 70), (46, 70)]), (138, 146, 160), None, 0)
+    poly([(44.5, 15), (47, 15), (46, 71), (43.5, 71)], (210, 36, 46), None, 0)
+    poly(mirror([(44.5, 15), (47, 15), (46, 71), (43.5, 71)]), (210, 36, 46), None, 0)
+    for lx, ly in ((45, 18), (45, 25), (83, 18), (83, 25)):
+        pygame.draw.circle(surf, (255, 70, 75), (round(lx * ss), round(ly * ss)), round(1.8 * ss))
+
+    # Центральный тяжёлый корпус с металлическим объёмом
+    hull = [(64, 14), (74, 25), (78, 88), (71, 113), (57, 113), (50, 88), (54, 25)]
+    hull_layer = pygame.Surface((w * ss, h * ss), pygame.SRCALPHA)
+    for x in range(48 * ss, 80 * ss):
+        lx = x / ss
+        hi = math.exp(-((lx - 61.0) ** 2) / 16.0)
+        shade = 0.50 + 0.50 * hi
+        pygame.draw.line(hull_layer, (round(208 * shade), round(214 * shade), round(224 * shade), 255),
+                         (x, 12 * ss), (x, 115 * ss))
+    mask = pygame.Surface((w * ss, h * ss), pygame.SRCALPHA)
+    pygame.draw.polygon(mask, (255, 255, 255, 255), sc(hull))
+    hull_layer.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+    surf.blit(hull_layer, (0, 0))
+    pygame.draw.polygon(surf, outline, sc(hull), width=2 * ss)
+
+    # Тёмная центральная бронеплита и красный рубец
+    poly([(64, 28), (69, 35), (70, 86), (64, 96), (58, 86), (59, 35)], (52, 57, 68), (28, 31, 40), 1.2)
+    poly([(62.4, 33), (65.6, 33), (65.6, 86), (62.4, 86)], (196, 34, 44), None, 0)
+    for py in (44, 58, 72):
+        pygame.draw.line(surf, (115, 124, 138), (59.5 * ss, py * ss), (68.5 * ss, py * ss), ss)
+
+    # Красный визор в тёмной кабине
+    poly([(58, 24), (64, 21), (70, 24), (68, 29), (60, 29)], (28, 30, 38), outline, 1.0)
+    poly([(60.5, 24.5), (67.5, 24.5), (66, 27), (62, 27)], (245, 55, 65), None, 0)
+
+    # Тяжёлый хвостовой силовой блок с тремя соплами
+    poly([(47, 101), (81, 101), (79, 121), (49, 121)], (44, 49, 58), outline, 1.8)
+    for nx, ny in ((54, 118), (64, 122), (74, 118)):
+        pygame.draw.circle(surf, (22, 25, 32), (nx * ss, ny * ss), round(4.5 * ss))
+        pygame.draw.circle(surf, (145, 155, 170), (nx * ss, ny * ss), round(4.5 * ss), width=ss)
+        pygame.draw.circle(surf, (255, 175, 48), (nx * ss, ny * ss), round(2.6 * ss))
+
+    # Тёмные дверцы ракетных шахт на нижних крыльях (подсветятся при фазе ракет)
+    for bay in ((31, 82, 9, 12), (88, 82, 9, 12)):
+        pygame.draw.rect(surf, (24, 26, 34), (bay[0] * ss, bay[1] * ss, bay[2] * ss, bay[3] * ss), border_radius=ss)
+
+    _frigate_ship_sprite = pygame.transform.smoothscale(surf, (w, h))
+    return _frigate_ship_sprite
+
+
+def get_frigate_turret_sprite() -> pygame.Surface:
+    """Бортовая турель фрегата: квадрат 40x40, центр поворота (20, 20), дула смотрят вверх."""
+    global _frigate_turret_sprite
+    if _frigate_turret_sprite is not None:
+        return _frigate_turret_sprite
+    ss = 3
+    size = 40
+    surf = pygame.Surface((size * ss, size * ss), pygame.SRCALPHA)
+    c = 20 * ss
+    for bx in (-3.4, 3.4):
+        pygame.draw.rect(surf, (20, 24, 32), (round(c + (bx - 2.3) * ss), 1 * ss, round(4.6 * ss), 20 * ss), border_radius=ss)
+        pygame.draw.rect(surf, (190, 200, 216), (round(c + (bx - 1.2) * ss), 2 * ss, round(2.4 * ss), 18 * ss))
+        pygame.draw.rect(surf, (58, 65, 78), (round(c + (bx - 2.6) * ss), 1 * ss, round(5.2 * ss), 3 * ss))
+    pygame.draw.circle(surf, (32, 37, 47), (c, c), 9 * ss)
+    pygame.draw.circle(surf, (132, 142, 158), (c, c), 9 * ss, width=ss)
+    pygame.draw.circle(surf, (92, 30, 36), (c, c), 5 * ss)
+    pygame.draw.circle(surf, (240, 60, 65), (c, c), 2 * ss)
+    _frigate_turret_sprite = pygame.transform.smoothscale(surf, (size, size))
+    return _frigate_turret_sprite
+
+
+def get_soldier_sprite(facing_left: bool = False) -> pygame.Surface:
+    """Тело солдата без выступающего ствола (ствол рисуется отдельным спрайтом в его руках)."""
+    if facing_left in _soldier_sprites:
+        return _soldier_sprites[facing_left]
+
+    from pathlib import Path
+
+    img = None
+    asset_path = Path(__file__).resolve().parents[2] / "assets" / "sprites" / "soldier_trooper.png"
+    try:
+        if asset_path.exists():
+            raw = pygame.image.load(str(asset_path)).convert_alpha()
+            bw = max(20, round(raw.get_width() * 49 / raw.get_height()))
+            img = pygame.transform.smoothscale(raw, (bw, 49))
+    except pygame.error:
+        img = None
+
+    if img is None:
+        surf = pygame.Surface((30 * 3, 49 * 3), pygame.SRCALPHA)
+        s = 3
+        pygame.draw.circle(surf, (45, 50, 60), (14 * s, 10 * s), 7 * s)
+        pygame.draw.rect(surf, (110, 195, 235), (8 * s, 6 * s, 12 * s, 3 * s))
+        pygame.draw.polygon(surf, (55, 62, 74), [(7 * s, 17 * s), (21 * s, 17 * s), (23 * s, 33 * s), (5 * s, 33 * s)])
+        pygame.draw.polygon(surf, (78, 130, 225), [(6 * s, 26 * s), (13 * s, 27 * s), (10 * s, 39 * s), (3 * s, 36 * s)])
+        pygame.draw.line(surf, (24, 28, 36), (7 * s, 32 * s), (5 * s, 46 * s), 4 * s)
+        pygame.draw.line(surf, (24, 28, 36), (20 * s, 32 * s), (22 * s, 46 * s), 4 * s)
+        img = pygame.transform.smoothscale(surf, (30, 49))
+
+    if facing_left:
+        img = pygame.transform.flip(img, True, False)
+    _soldier_sprites[facing_left] = img
+    return img
+
+
+_soldier_rifle_sprite: pygame.Surface | None = None
+
+
+def get_soldier_rifle_sprite() -> pygame.Surface:
+    """Винтовка солдата отдельным спрайтом (ствол смотрит вправо, крутится у точки хвата рукой)."""
+    global _soldier_rifle_sprite
+    if _soldier_rifle_sprite is not None:
+        return _soldier_rifle_sprite
+    from pathlib import Path
+
+    img = None
+    asset_path = Path(__file__).resolve().parents[2] / "assets" / "sprites" / "soldier_rifle.png"
+    try:
+        if asset_path.exists():
+            raw = pygame.image.load(str(asset_path)).convert_alpha()
+            rh = max(6, round(24 * raw.get_height() / max(1, raw.get_width())))
+            img = pygame.transform.smoothscale(raw, (24, rh))
+    except pygame.error:
+        img = None
+
+    if img is None:
+        surf = pygame.Surface((24 * 3, 7 * 3), pygame.SRCALPHA)
+        pygame.draw.rect(surf, (38, 43, 52), (2 * 3, 2 * 3, 21 * 3, 3 * 3))
+        pygame.draw.rect(surf, (115, 125, 140), (4 * 3, 2 * 3, 16 * 3, 1 * 3))
+        img = pygame.transform.smoothscale(surf, (24, 7))
+
+    _soldier_rifle_sprite = img
+    return img
+
+
+def get_enemy_bolt_sprite(angle_deg: float) -> pygame.Surface:
+    """Красно-малиновый плазменный снаряд врага (визуально отличается от оранжевого огня игрока)."""
+    global _enemy_bolt_base
+    if _enemy_bolt_base is None:
+        ss = 3
+        w, h = 22, 34
+        base = pygame.Surface((w * ss, h * ss))
+        base.fill((0, 0, 0))
+        layers = [
+            (20, 31, (34, 2, 12)),
+            (16, 26, (85, 8, 34)),
+            (12, 22, (175, 20, 72)),
+            (8, 17, (255, 45, 95)),
+            (5, 12, (255, 135, 160)),
+            (3, 8, (255, 235, 240)),
+        ]
+        for bw, bh, color in layers:
+            rect = pygame.Rect(0, 0, round(bw * ss), round(bh * ss))
+            rect.center = (w * ss // 2, 15 * ss)
+            pygame.draw.ellipse(base, color, rect)
+        _enemy_bolt_base = pygame.transform.smoothscale(base, (w, h))
+
+    key = round(angle_deg / 5) * 5
+    if key not in _enemy_bolt_rot_cache:
+        _enemy_bolt_rot_cache[key] = pygame.transform.rotozoom(_enemy_bolt_base, -key - 90, 1.0)
+    return _enemy_bolt_rot_cache[key]
 
 
 def get_buff_sprite() -> pygame.Surface:

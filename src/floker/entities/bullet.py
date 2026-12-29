@@ -4,7 +4,7 @@ import math
 
 import pygame
 
-from ..constants import BULLET_SPEED
+from ..constants import BULLET_HEIGHT, BULLET_SPEED, BULLET_WIDTH
 from ..sprites import get_bolt_sprite
 
 
@@ -28,7 +28,7 @@ class Bullet:
         self.is_rocket = is_rocket
         self.splash_radius = splash_radius
         self.trail: list[tuple[int, int]] = []
-        self.rect = pygame.Rect(0, 0, 16 if is_rocket else 10, 16 if is_rocket else 10)
+        self.rect = pygame.Rect(0, 0, 14 if is_rocket else BULLET_WIDTH, 16 if is_rocket else BULLET_HEIGHT)
         self.rect.center = (center_x, center_y)
 
     def update(self) -> None:

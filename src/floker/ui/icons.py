@@ -1,92 +1,231 @@
-"""Единый набор чётких векторных иконок для улучшений, валюты, оружия и UI."""
+"""Цельный набор сглаженных векторных иконок для улучшений, оружия и интерфейса."""
 
 import math
 
 import pygame
 
+_SS = 4  # суперсемплинг геометрии иконок для ровных кромок без лесенок
+_icon_cache: dict[tuple[str, int], pygame.Surface] = {}
 
-def draw_item_icon(surface: pygame.Surface, key: str, center: tuple[int, int], size: int = 48) -> None:
-    """Рисует иконку в квадрате размером size вокруг center (суперплавная векторная геометрия)."""
-    cx, cy = center
-    u = size / 48.0  # масштабный коэффициент от базового размера 48
 
-    def P(x: float, y: float) -> tuple[float, float]:
-        return (cx + (x - 24) * u, cy + (y - 24) * u)
+def _build_icon(key: str, size: int) -> pygame.Surface:
+    side = 48 * _SS
+    surf = pygame.Surface((side, side), pygame.SRCALPHA)
 
-    def pts(seq) -> list:
-        return [P(x, y) for x, y in seq]
+    def p(x: float, y: float) -> tuple[int, int]:
+        return (round(x * _SS), round(y * _SS))
 
-    w_line = max(2, round(3 * u))
+    def pts(seq) -> list[tuple[int, int]]:
+        return [p(x, y) for x, y in seq]
+
+    def poly(seq, fill, outline=(16, 23, 36), width: float = 2.0) -> None:
+        pygame.draw.polygon(surf, fill, pts(seq))
+        if outline is not None and width > 0:
+            pygame.draw.polygon(surf, outline, pts(seq), width=max(1, round(width * _SS)))
+
+    def rbox(x: float, y: float, w: float, h: float, fill, outline=(16, 23, 36), width: float = 1.8, radius: float = 2.5) -> None:
+        rect = pygame.Rect(round(x * _SS), round(y * _SS), round(w * _SS), round(h * _SS))
+        pygame.draw.rect(surf, fill, rect, border_radius=max(1, round(radius * _SS)))
+        if outline is not None and width > 0:
+            pygame.draw.rect(surf, outline, rect, width=max(1, round(width * _SS)), border_radius=max(1, round(radius * _SS)))
+
+    def line(a, b, col, w: float) -> None:
+        pygame.draw.line(surf, col, p(*a), p(*b), max(1, round(w * _SS)))
+
+    def circ(cx: float, cy: float, r: float, col, width: float = 0) -> None:
+        pygame.draw.circle(surf, col, p(cx, cy), max(1, round(r * _SS)), width=max(1, round(width * _SS)) if width else 0)
+
+    dark = (18, 25, 38)
 
     if key == "base_hp":
-        shield = pts([(24, 6), (39, 12), (37, 27), (24, 41), (11, 27), (9, 12)])
-        pygame.draw.polygon(surface, (35, 125, 75), shield)
-        pygame.draw.polygon(surface, (110, 245, 150), shield, w_line)
-        pygame.draw.rect(surface, (235, 255, 240), (round(P(21, 13)[0]), round(P(21, 13)[1]), round(6*u), round(22*u)))
-        pygame.draw.rect(surface, (235, 255, 240), (round(P(13, 21)[0]), round(P(13, 21)[1]), round(22*u), round(6*u)))
+        outer = [(24, 4), (41, 10), (38.5, 27), (24, 43), (9.5, 27), (7, 10)]
+        inner = [(24, 8), (36.5, 12.5), (34, 25.5), (24, 38), (14, 25.5), (11.5, 12.5)]
+        poly(outer, (25, 105, 68), dark, 2.4)
+        poly(inner, (62, 194, 114), (140, 250, 175), 1.2)
+        rbox(21.3, 14, 5.4, 18, (236, 255, 240), None, radius=1.2)
+        rbox(15, 20.3, 18, 5.4, (236, 255, 240), None, radius=1.2)
+
     elif key == "move_speed":
-        for off, col in ((0, (75, 150, 225)), (10, (135, 225, 255))):
-            pygame.draw.polygon(surface, col, pts([(8 + off, 12), (21 + off, 24), (8 + off, 36), (15 + off, 24)]))
+        for y in (16, 24, 32):
+            line((4, y), (11, y), (95, 195, 255), 2.4)
+        left = [(13, 8), (27, 24), (13, 40), (19, 24)]
+        right = [(23, 8), (38, 24), (23, 40), (29, 24)]
+        poly(left, (52, 142, 224), dark, 2.0)
+        poly(right, (125, 226, 255), dark, 2.0)
+
     elif key == "bullet_speed":
-        for y_off in (-10, 0, 10):
-            pygame.draw.line(surface, (90, 185, 255), P(6, 24 + y_off), P(22, 24 + y_off), w_line)
-            pygame.draw.circle(surface, (255, 215, 95), (round(P(32, 24 + y_off)[0]), round(P(32, 24 + y_off)[1])), max(2, round(4 * u)))
+        for idx, y in enumerate((13, 24, 35)):
+            length = 29 if idx == 1 else 24
+            x0 = 40 - length
+            line((4, y), (x0 - 3, y), (75, 175, 250), 2.2)
+            body = [(x0, y - 3.4), (33, y - 3.4), (41, y), (33, y + 3.4), (x0, y + 3.4)]
+            poly(body, (255, 198, 72) if idx == 1 else (135, 224, 255), dark, 1.7)
+            line((x0 + 3, y - 1.5), (31, y - 1.5), (255, 250, 220), 1.1)
+
     elif key == "fire_rate":
-        for y_off in (11, 3, -5):
-            pygame.draw.polygon(surface, (255, 185, 70), pts([(10, 29 + y_off), (24, 15 + y_off), (38, 29 + y_off), (24, 23 + y_off)]))
+        # Две дуги разгона по бокам молнии скорострельности
+        for a0, a1 in ((125, 235), (-55, 55)):
+            arc_pts = []
+            for i in range(19):
+                a = math.radians(a0 + (a1 - a0) * i / 18)
+                arc_pts.append(p(24 + math.cos(a) * 19, 24 + math.sin(a) * 19))
+            pygame.draw.lines(surf, (255, 148, 45), False, arc_pts, round(3.4 * _SS))
+        bolt = [(27, 4), (11, 27), (21.5, 27), (18.5, 44), (37, 19), (26.5, 19)]
+        poly(bolt, (255, 204, 65), dark, 2.2)
+        poly([(25, 11), (17, 24), (23, 24)], (255, 244, 175), None, 0)
+
     elif key == "damage":
-        star = []
-        for i in range(16):
-            ang = math.pi * i / 8 - math.pi / 2
-            r = (17 if i % 2 == 0 else 7.5) * u
-            star.append((cx + math.cos(ang) * r, cy + math.sin(ang) * r))
-        pygame.draw.polygon(surface, (255, 110, 105), star)
-        pygame.draw.circle(surface, (255, 235, 170), (cx, cy), max(2, round(5 * u)))
+        # Короткие лучи взрыва за корпусом тяжёлого снаряда
+        for i in range(8):
+            a = math.tau * i / 8 + math.pi / 8
+            line((24 + math.cos(a) * 13, 24 + math.sin(a) * 13),
+                 (24 + math.cos(a) * 20, 24 + math.sin(a) * 20), (255, 125, 65), 2.5)
+        poly([(18, 27), (12, 37), (18, 35)], (180, 55, 48), dark, 1.6)
+        poly([(30, 27), (36, 37), (30, 35)], (180, 55, 48), dark, 1.6)
+        poly([(24, 5), (30.5, 16), (30.5, 35), (17.5, 35), (17.5, 16)], (238, 88, 66), dark, 2.2)
+        poly([(24, 5), (30.5, 16), (17.5, 16)], (255, 168, 112), None, 0)
+        line((21, 19), (21, 31), (255, 205, 180), 1.8)
+        rbox(16.5, 33, 15, 4.5, (92, 40, 40), dark, 1.2, 1)
+
     elif key == "spread":
-        # Три расходящихся веером луча с пулями
-        for dx_t, dy_t in ((-13, -14), (0, -17), (13, -14)):
-            pygame.draw.line(surface, (255, 205, 100), P(24, 36), P(24 + dx_t, 24 + dy_t), max(2, round(2.5 * u)))
-            pygame.draw.circle(surface, (255, 125, 75), (round(P(24 + dx_t, 22 + dy_t)[0]), round(P(24 + dx_t, 22 + dy_t)[1])), max(2, round(4.5 * u)))
+        for tx, ty in ((10, 10), (24, 6), (38, 10)):
+            line((24, 38), (tx, ty), dark, 5.2)
+            line((24, 38), (tx, ty), (255, 184, 65), 2.8)
+        for tx, ty in ((10, 9), (24, 5), (38, 9)):
+            circ(tx, ty, 4.6, (255, 105, 55))
+            circ(tx, ty, 2.3, (255, 240, 180))
+        circ(24, 38, 6.5, (70, 86, 108))
+        circ(24, 38, 6.5, dark, 1.6)
+        circ(24, 38, 3, (255, 215, 105))
+
+    elif key == "squad":
+        # Боевой шлем с очками на лбу и синяя тактическая накидка (мотив референсов солдат)
+        poly([(10, 28), (19, 31), (15, 41), (7, 37)], (82, 145, 235), dark, 1.8)
+        helm = [(12, 25), (13, 15), (18, 8), (30, 8), (35, 15), (36, 25), (31, 33), (17, 33)]
+        poly(helm, (72, 84, 102), dark, 2.2)
+        poly([(16, 16), (19, 11), (29, 11), (32, 16)], (118, 136, 160), None, 0)
+        rbox(11, 19, 26, 7, (48, 130, 190), dark, 1.6, 2.5)
+        rbox(14, 21, 8, 3, (175, 240, 255), None, radius=1)
+        rbox(26, 21, 8, 3, (175, 240, 255), None, radius=1)
+        rbox(17, 6, 14, 4, (52, 58, 70), dark, 1.2, 1.5)
+        poly([(19, 7), (21, 5), (23, 7)], (230, 65, 70), None, 0)
+
+    elif key == "repair":
+        # Гаечный ключ с открытой разрезной губкой и мятный крест ремонта
+        line((13, 36), (30, 19), dark, 11.0)
+        line((13, 36), (30, 19), (168, 184, 204), 7.0)
+        line((14, 34), (29, 19), (235, 244, 252), 1.6)
+        jaw = [(28, 4), (37, 4), (43, 10), (40, 18), (32, 21), (27, 15)]
+        poly(jaw, (168, 184, 204), dark, 2.0)
+        poly([(34, 4), (40, 10), (35, 15), (30, 10)], (18, 25, 38), None, 0)
+        circ(13, 36, 5.5, (168, 184, 204))
+        circ(13, 36, 2.2, (18, 25, 38))
+        circ(13, 14, 10, (22, 92, 70))
+        circ(13, 14, 10, dark, 1.8)
+        rbox(10.7, 8.2, 4.6, 11.6, (150, 255, 195), None, radius=1)
+        rbox(7.2, 11.7, 11.6, 4.6, (150, 255, 195), None, radius=1)
+
     elif key == "turret":
-        pygame.draw.rect(surface, (70, 135, 190), (round(P(10, 32)[0]), round(P(10, 32)[1]), round(28*u), round(9*u)), border_radius=max(1, round(2*u)))
-        pygame.draw.line(surface, (135, 225, 255), P(20, 32), P(30, 11), round(5 * u))
-        pygame.draw.line(surface, (220, 250, 255), P(20, 32), P(30, 11), max(1, round(2 * u)))
-        pygame.draw.circle(surface, (200, 245, 255), (round(P(22, 31)[0]), round(P(22, 31)[1])), max(2, round(5 * u)))
+        # Миниатюра новой массивной двуствольной турели, направленной вверх-вправо
+        poly([(8, 41), (11, 34), (37, 34), (40, 41)], (58, 72, 92), dark, 2.0)
+        rbox(13, 30, 22, 6, (96, 116, 142), dark, 1.5, 2)
+        # Стволы
+        for (sx, sy), (ex, ey) in (((22, 24), (39, 8)), ((26, 28), (43, 13))):
+            line((sx, sy), (ex, ey), dark, 7.0)
+            line((sx, sy), (ex, ey), (148, 168, 194), 4.2)
+            line((sx + 0.6, sy - 0.6), (ex + 0.6, ey - 0.6), (226, 238, 250), 1.2)
+        head = [(11, 32), (12, 21), (19, 16), (29, 17), (35, 25), (33, 32)]
+        poly(head, (78, 96, 120), dark, 2.0)
+        poly([(15, 22), (20, 18), (28, 19), (30, 23), (16, 25)], (134, 156, 182), None, 0)
+        circ(25, 25, 3.2, (75, 225, 255))
+        circ(25, 25, 3.2, dark, 1.0)
+
     elif key == "minigun":
-        for off in (-9, 0, 9):
-            pygame.draw.line(surface, (200, 215, 235), P(24 + off, 8), P(24 + off, 32), round(4.5 * u))
-            pygame.draw.line(surface, (255, 245, 210), P(23 + off, 8), P(23 + off, 30), max(1, round(u)))
-        pygame.draw.rect(surface, (255, 170, 65), (round(P(10, 29)[0]), round(P(10, 29)[1]), round(28*u), round(9*u)), border_radius=max(1, round(3*u)))
+        for bx in (15, 24, 33):
+            rbox(bx - 3.2, 6, 6.4, 29, (158, 174, 196), dark, 1.6, 1.5)
+            rbox(bx - 1.6, 7.5, 2.0, 25, (236, 244, 255), None, radius=0.8)
+            circ(bx, 6.5, 2.2, (30, 38, 50))
+        rbox(10.5, 15, 27, 4.2, (86, 102, 124), dark, 1.2, 1.2)
+        rbox(10.5, 26, 27, 4.2, (86, 102, 124), dark, 1.2, 1.2)
+        rbox(10, 32, 28, 9, (236, 156, 58), dark, 2.0, 2.5)
+
     elif key == "rocket":
-        pygame.draw.circle(surface, (125, 40, 195), (cx, cy), round(size * 0.47), width=max(1, round(2*u)))
-        pygame.draw.polygon(surface, (225, 155, 255), pts([(24, 6), (33, 20), (31, 31), (17, 31), (15, 20)]))
-        pygame.draw.polygon(surface, (255, 235, 255), pts([(24, 10), (28, 20), (20, 20)]))
-        pygame.draw.circle(surface, (180, 70, 255), (round(P(24, 37)[0]), round(P(24, 37)[1])), max(2, round(6*u)))
+        ang = math.radians(35)
+
+        def rpt(lx: float, ly: float) -> tuple[float, float]:
+            return (24 + lx * math.cos(ang) - ly * math.sin(ang), 24 + lx * math.sin(ang) + ly * math.cos(ang))
+
+        # Огненный след двигателя
+        poly([rpt(-3.5, 14), rpt(0, 23), rpt(3.5, 14)], (255, 125, 45), dark, 1.4)
+        poly([rpt(-1.8, 13), rpt(0, 19), rpt(1.8, 13)], (255, 236, 155), None, 0)
+        # Крылья и корпус ракеты
+        poly([rpt(-5, 5), rpt(-12, 14), rpt(-5, 12)], (152, 78, 220), dark, 1.8)
+        poly([rpt(5, 5), rpt(12, 14), rpt(5, 12)], (152, 78, 220), dark, 1.8)
+        body = [rpt(0, -20), rpt(6.5, -9), rpt(6.5, 12), rpt(-6.5, 12), rpt(-6.5, -9)]
+        poly(body, (218, 214, 242), dark, 2.0)
+        poly([rpt(0, -20), rpt(6.5, -9), rpt(-6.5, -9)], (196, 118, 255), dark, 1.2)
+        line(rpt(-2.5, -5), rpt(-2.5, 9), (255, 255, 255), 1.8)
+        circ(*rpt(0, -1), 2.5, (115, 48, 175))
+
     elif key == "cannon":
-        pygame.draw.rect(surface, (85, 120, 165), (round(P(15, 25)[0]), round(P(15, 25)[1]), round(18*u), round(12*u)), border_radius=max(1, round(3*u)))
-        pygame.draw.line(surface, (190, 225, 255), P(24, 27), P(24, 8), round(8*u))
-        pygame.draw.line(surface, (255, 255, 255), P(23, 25), P(23, 10), max(1, round(2*u)))
+        # Тяжёлая пушка с массивным дульным тормозом и бронемаской
+        poly([(11, 41), (14, 32), (34, 32), (37, 41)], (62, 86, 120), dark, 2.0)
+        rbox(15, 25, 18, 10, (92, 124, 164), dark, 1.8, 2.5)
+        rbox(19, 9, 10, 20, (126, 158, 196), dark, 1.8, 2)
+        rbox(21.5, 10, 2.5, 17, (226, 242, 255), None, radius=1)
+        rbox(16.5, 5, 15, 7, (82, 108, 142), dark, 1.8, 2)
+        rbox(21, 5.5, 6, 2, (22, 30, 44), None, radius=0.5)
+        circ(24, 29, 3, (85, 220, 255))
+
     elif key == "reroll":
-        # Две дуги со стрелками — иконка обновления
-        r = round(15 * u)
-        box = pygame.Rect(cx - r, cy - r, r * 2, r * 2)
-        pygame.draw.arc(surface, (150, 195, 255), box, math.radians(25), math.radians(195), max(2, round(4*u)))
-        pygame.draw.arc(surface, (150, 195, 255), box, math.radians(205), math.radians(15 + 360), max(2, round(4*u)))
-        # Наконечники стрелок
-        pygame.draw.polygon(surface, (150, 195, 255), pts([(36, 10), (39, 23), (27, 20)]))
-        pygame.draw.polygon(surface, (150, 195, 255), pts([(12, 38), (9, 25), (21, 28)]))
+        for start_deg, end_deg in ((205, 335), (25, 155)):
+            arc_pts = []
+            for i in range(25):
+                a = math.radians(start_deg + (end_deg - start_deg) * i / 24)
+                arc_pts.append(p(24 + math.cos(a) * 15, 24 + math.sin(a) * 15))
+            pygame.draw.lines(surf, (150, 200, 255), False, arc_pts, round(4.2 * _SS))
+            a = math.radians(end_deg)
+            tip_x, tip_y = 24 + math.cos(a) * 15, 24 + math.sin(a) * 15
+            # Касательная по ходу дуги и нормаль для острия стрелки
+            tx, ty = -math.sin(a), math.cos(a)
+            nx, ny = math.cos(a), math.sin(a)
+            tip = (tip_x + tx * 6, tip_y + ty * 6)
+            b1 = (tip_x - tx * 2 + nx * 5, tip_y - ty * 2 + ny * 5)
+            b2 = (tip_x - tx * 2 - nx * 5, tip_y - ty * 2 - ny * 5)
+            poly([tip, b1, b2], (150, 200, 255), None, 0)
+
     elif key == "bank":
-        # Хранилище банка со звездой на дверце
-        pygame.draw.rect(surface, (40, 135, 135), (round(P(8, 12)[0]), round(P(8, 12)[1]), round(32*u), round(28*u)), border_radius=max(2, round(5*u)))
-        pygame.draw.rect(surface, (130, 250, 235), (round(P(8, 12)[0]), round(P(8, 12)[1]), round(32*u), round(28*u)), width=max(2, round(2.5*u)), border_radius=max(2, round(5*u)))
-        pygame.draw.circle(surface, (230, 255, 250), (round(P(24, 26)[0]), round(P(24, 26)[1])), max(2, round(7*u)))
-        pygame.draw.circle(surface, (35, 120, 120), (round(P(24, 26)[0]), round(P(24, 26)[1])), max(2, round(4*u)))
+        rbox(7, 9, 34, 31, (28, 108, 112), dark, 2.4, 5)
+        rbox(11, 13, 26, 23, (19, 74, 84), (115, 240, 225), 1.5, 4)
+        circ(24, 24.5, 8.2, (110, 240, 222))
+        circ(24, 24.5, 6.2, (24, 88, 96))
+        for deg in (0, 120, 240):
+            a = math.radians(deg)
+            line((24, 24.5), (24 + math.cos(a) * 6, 24.5 + math.sin(a) * 6), (175, 255, 242), 1.8)
+        circ(24, 24.5, 2.3, (225, 255, 248))
+
+    icon = pygame.transform.smoothscale(surf, (size, size))
+    return icon
+
+
+def draw_item_icon(surface: pygame.Surface, key: str, center: tuple[int, int], size: int = 48) -> None:
+    """Рисует закэшированную иконку заданного размера вокруг центра."""
+    size = max(8, int(size))
+    cache_key = (key, size)
+    icon = _icon_cache.get(cache_key)
+    if icon is None:
+        icon = _build_icon(key, size)
+        if len(_icon_cache) > 400:
+            _icon_cache.clear()
+        _icon_cache[cache_key] = icon
+    surface.blit(icon, icon.get_rect(center=(round(center[0]), round(center[1]))))
 
 
 def draw_coin(surface: pygame.Surface, center: tuple[int, int], r: int = 12) -> None:
-    """Золотая монета кредитов."""
-    cx, cy = center
-    pygame.draw.circle(surface, (170, 110, 20), (cx, cy), r)
-    pygame.draw.circle(surface, (255, 208, 65), (cx, cy), r - 1)
-    pygame.draw.circle(surface, (255, 238, 150), (cx, cy), max(2, round(r * 0.62)))
-    pygame.draw.line(surface, (170, 110, 20), (cx, cy - round(r * 0.38)), (cx, cy + round(r * 0.38)), max(1, r // 4))
+    """Объёмная золотая монета кредитов с внутренним бортом."""
+    cx, cy = round(center[0]), round(center[1])
+    pygame.draw.circle(surface, (92, 58, 12), (cx, cy + 1), r + 1)
+    pygame.draw.circle(surface, (238, 174, 40), (cx, cy), r)
+    pygame.draw.circle(surface, (255, 222, 95), (cx - 1, cy - 1), max(2, r - 2))
+    pygame.draw.circle(surface, (255, 238, 155), (cx - 1, cy - 1), max(2, round(r * 0.55)))
+    pygame.draw.line(surface, (164, 106, 22), (cx, cy - round(r * 0.36)), (cx, cy + round(r * 0.36)), max(1, r // 4))

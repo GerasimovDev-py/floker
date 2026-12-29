@@ -1,7 +1,5 @@
 """Меню игры: главное меню, настройки, пауза и экран поражения."""
 
-import random
-
 import pygame
 
 from ..constants import (
@@ -20,6 +18,12 @@ BUTTON_HEIGHT = 50
 BUTTON_STEP = 62
 
 _ADJUSTABLE = ("difficulty", "resolution", "sfx_volume", "music_volume")
+
+_DIFFICULTY_META = {
+    "easy": ("Спокойный поток камней\nБольше времени на прицел", (95, 225, 150), 2, 1),
+    "normal": ("Сбалансированный темп\nи растущий поток волн", (85, 185, 255), 3, 3),
+    "hard": ("Быстрые астероиды\nи плотные волны", (255, 115, 95), 5, 5),
+}
 
 
 class Menu:
@@ -46,16 +50,35 @@ class Menu:
         title_y = max(44, int(h * 0.1))
         ratio = 0.31 if self.screen == "settings" else 0.40
         start_y = max(195, int(h * ratio))
+        if self.screen == "difficulty":
+            title_y = max(30, int(h * 0.08))
+            start_y = max(150, int(h * 0.25))
         if self.screen == "game_over":
             start_y = title_y + 178
         return w, h, title_y, start_y
 
     def _item_rects(self) -> list[pygame.Rect]:
+        if self.screen == "difficulty":
+            cards, back = self._difficulty_rects()
+            return [*cards, back]
         w, _, _, start_y = self._metrics()
         return [
             pygame.Rect(w // 2 - BUTTON_WIDTH // 2, start_y + i * BUTTON_STEP, BUTTON_WIDTH, BUTTON_HEIGHT)
             for i in range(len(self._items()))
         ]
+
+    def _difficulty_rects(self) -> tuple[list[pygame.Rect], pygame.Rect]:
+        w, h, _, start_y = self._metrics()
+        cw = min(350, max(214, int(w * 0.255)))
+        ch = min(272, max(228, int(h * 0.28)))
+        gap = min(34, max(14, int(w * 0.02)))
+        total_w = cw * 3 + gap * 2
+        x0 = w // 2 - total_w // 2
+        cards = [pygame.Rect(x0 + i * (cw + gap), start_y, cw, ch) for i in range(3)]
+        bw = min(300, max(220, int(w * 0.24)))
+        by = min(h - 102, cards[0].bottom + max(14, int(h * 0.022)))
+        back = pygame.Rect(w // 2 - bw // 2, by, bw, 46)
+        return cards, back
 
     def open_main(self) -> None:
         self.screen = "main"
@@ -75,12 +98,18 @@ class Menu:
         self.screen = "settings"
         self.selected = 0
 
+    def open_difficulty(self) -> None:
+        self.screen = "difficulty"
+        self.selected = DIFFICULTY_ORDER.index(self.difficulty)
+
     def _items(self) -> list[tuple[str, str]]:
+        if self.screen == "difficulty":
+            return [(key, DIFFICULTIES[key]["label"]) for key in DIFFICULTY_ORDER] + [("back_difficulty", "Назад")]
         if self.screen == "main":
             return [("start", "Начать игру"), ("settings", "Настройки"), ("quit", "Выход")]
         if self.screen == "settings":
-            diff_label = DIFFICULTIES[self.difficulty]["label"]
             rw, rh = RESOLUTIONS[self.resolution_index]
+            diff_label = DIFFICULTIES[self.difficulty]["label"]
             return [
                 ("difficulty", f"Сложность: {diff_label}"),
                 ("resolution", f"Разрешение: {rw} × {rh}"),
@@ -101,7 +130,45 @@ class Menu:
         if self._on_ui_sound is not None:
             self._on_ui_sound()
 
+    def _activate_difficulty(self, index: int) -> str | None:
+        if index == 3:
+            self._click()
+            self.open_main()
+            return None
+        self.difficulty = DIFFICULTY_ORDER[index]
+        self._click()
+        return f"difficulty:{self.difficulty}"
+
+    def _handle_difficulty_event(self, event: pygame.event.Event) -> str | None:
+        rects = self._item_rects()
+        if event.type == pygame.KEYDOWN:
+            if event.key == pygame.K_ESCAPE:
+                self._click()
+                self.open_main()
+            elif event.key in (pygame.K_LEFT, pygame.K_a, pygame.K_RIGHT, pygame.K_d):
+                step = -1 if event.key in (pygame.K_LEFT, pygame.K_a) else 1
+                self.selected = (self.selected + step) % 3 if self.selected < 3 else (0 if step > 0 else 2)
+                self._click()
+            elif event.key in (pygame.K_UP, pygame.K_w, pygame.K_DOWN, pygame.K_s):
+                self.selected = 3 if self.selected < 3 else DIFFICULTY_ORDER.index(self.difficulty)
+                self._click()
+            elif event.key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_KP_ENTER):
+                return self._activate_difficulty(self.selected)
+        elif event.type == pygame.MOUSEMOTION:
+            for i, rect in enumerate(rects):
+                if rect.collidepoint(event.pos):
+                    self.selected = i
+                    break
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            for i, rect in enumerate(rects):
+                if rect.collidepoint(event.pos):
+                    self.selected = i
+                    return self._activate_difficulty(i)
+        return None
+
     def handle_event(self, event: pygame.event.Event) -> str | None:
+        if self.screen == "difficulty":
+            return self._handle_difficulty_event(event)
         if event.type == pygame.KEYDOWN:
             if event.key in (pygame.K_UP, pygame.K_w):
                 self.selected = (self.selected - 1) % len(self._items())
@@ -141,15 +208,12 @@ class Menu:
                     return self._activate(action)
         return None
 
-    def _cycle_difficulty(self, step: int) -> None:
-        idx = DIFFICULTY_ORDER.index(self.difficulty)
-        self.difficulty = DIFFICULTY_ORDER[(idx + step) % len(DIFFICULTY_ORDER)]
-
     def _adjust(self, action: str, step: int) -> str | None:
         if action == "difficulty":
-            self._cycle_difficulty(step)
+            idx = DIFFICULTY_ORDER.index(self.difficulty)
+            self.difficulty = DIFFICULTY_ORDER[(idx + step) % len(DIFFICULTY_ORDER)]
             self._click()
-            return None
+            return "difficulty_changed"
         if action == "resolution":
             self.resolution_index = (self.resolution_index + step) % len(RESOLUTIONS)
             self._click()
@@ -180,6 +244,10 @@ class Menu:
             self._overlay = pygame.Surface((w, h), pygame.SRCALPHA)
             self._overlay_size = (w, h)
         _, _, title_y, _ = self._metrics()
+
+        if self.screen == "difficulty":
+            self._draw_difficulty(surface, title_y)
+            return
 
         if self.screen in ("pause", "game_over"):
             self._overlay.fill((4, 8, 20, 198))
@@ -246,3 +314,81 @@ class Menu:
             draw_keycap_hint(
                 surface, [("WASD", "движение"), ("ЛКМ", "огонь"), ("Esc", "пауза")], w // 2, foot_y + 38, size=15,
             )
+
+    def _draw_difficulty_badge_icon(self, surface: pygame.Surface, key: str, center: tuple[int, int], color: tuple) -> None:
+        cx, cy = center
+        if key == "easy":
+            pts = [(cx, cy - 22), (cx + 20, cy - 13), (cx + 16, cy + 10), (cx, cy + 24), (cx - 16, cy + 10), (cx - 20, cy - 13)]
+            pygame.draw.polygon(surface, (18, 48, 44), pts)
+            pygame.draw.polygon(surface, color, pts, width=3)
+            pygame.draw.lines(surface, color, False, [(cx - 8, cy), (cx - 2, cy + 7), (cx + 10, cy - 7)], 3)
+        elif key == "normal":
+            pygame.draw.circle(surface, color, (cx, cy), 20, width=3)
+            pygame.draw.circle(surface, color, (cx, cy), 5, width=2)
+            pygame.draw.line(surface, color, (cx - 26, cy), (cx - 12, cy), 3)
+            pygame.draw.line(surface, color, (cx + 12, cy), (cx + 26, cy), 3)
+            pygame.draw.line(surface, color, (cx, cy - 26), (cx, cy - 12), 3)
+            pygame.draw.line(surface, color, (cx, cy + 12), (cx, cy + 26), 3)
+        else:
+            pts = [(cx, cy - 23), (cx + 25, cy + 20), (cx - 25, cy + 20)]
+            pygame.draw.polygon(surface, (52, 22, 26), pts)
+            pygame.draw.polygon(surface, color, pts, width=3)
+            pygame.draw.line(surface, color, (cx, cy - 9), (cx, cy + 7), 4)
+            pygame.draw.circle(surface, color, (cx, cy + 14), 2)
+
+    def _draw_difficulty(self, surface: pygame.Surface, title_y: int) -> None:
+        w, h = surface.get_size()
+        cards, back_rect = self._difficulty_rects()
+        mouse_pos = pygame.mouse.get_pos()
+
+        from ..sprites import make_glow_texture
+
+        halo = pygame.transform.smoothscale(make_glow_texture(140, (35, 105, 255)), (640, 250))
+        surface.blit(halo, halo.get_rect(center=(w // 2, title_y + 30)), special_flags=pygame.BLEND_RGB_ADD)
+
+        draw_text(surface, "ВЫБОР СЛОЖНОСТИ", (w // 2, title_y), 46, family="title", bold=True,
+                  gradient=((232, 249, 255), (75, 155, 255)), glow=(45, 125, 235), spacing=2, anchor="midtop")
+        draw_text(surface, "Сохраним ваш выбор. Сменить сложность позже можно в настройках.",
+                  (w // 2, title_y + 62), 18, (185, 205, 232), anchor="midtop")
+
+        for i, (key, rect) in enumerate(zip(DIFFICULTY_ORDER, cards)):
+            label, color, speed_lv, density_lv = _DIFFICULTY_META[key]
+            desc = DIFFICULTIES[key]["label"]
+            hovered = i == self.selected or rect.collidepoint(mouse_pos)
+            draw_panel(surface, rect, accent=color if hovered else tuple(round(c * 0.65) for c in color),
+                       alpha=242 if hovered else 226, radius=18)
+            if hovered:
+                pygame.draw.line(surface, color, (rect.left + 26, rect.top + 2), (rect.right - 26, rect.top + 2), 3)
+
+            icon_c = (rect.centerx, rect.top + 44)
+            pygame.draw.circle(surface, (14, 24, 40), icon_c, 29)
+            pygame.draw.circle(surface, color, icon_c, 29, width=2)
+            self._draw_difficulty_badge_icon(surface, key, icon_c, color)
+
+            draw_text(surface, desc, (rect.centerx, rect.top + 78), 26, color=(240, 247, 255), bold=True, anchor="midtop")
+
+            # Две короткие строки, подгоняемые по реальной ширине карточки
+            from .fonts import text_width
+
+            ly = rect.top + 110
+            for line in label.split("\n")[:2]:
+                dsize = 16 if rect.width >= 260 else 15
+                while dsize > 12 and text_width(line, dsize) > rect.width - 26:
+                    dsize -= 1
+                draw_text(surface, line, (rect.centerx, ly), dsize, (196, 212, 235), anchor="midtop")
+                ly += 21
+
+            pygame.draw.line(surface, (58, 76, 108), (rect.left + 20, rect.bottom - 67),
+                             (rect.right - 20, rect.bottom - 67), 1)
+            for row_idx, (stat_label, val) in enumerate((("Скорость", speed_lv), ("Плотность", density_lv))):
+                sy = rect.bottom - 50 + row_idx * 22
+                draw_text(surface, stat_label, (rect.left + 22, sy), 14, (165, 188, 220), bold=True, anchor="midleft")
+                bx = rect.right - 22 - 5 * 17
+                for seg in range(5):
+                    c = color if seg < val else (42, 55, 78)
+                    pygame.draw.rect(surface, c, (bx + seg * 17, sy - 5, 12, 10), border_radius=3)
+
+        draw_button(surface, back_rect, "Назад в меню", accent=(95, 145, 205),
+                    hover=back_rect.collidepoint(mouse_pos) or self.selected == 3, size=20)
+        draw_keycap_hint(surface, [("A/D", "выбор"), ("Enter", "подтвердить"), ("Esc", "назад")],
+                         w // 2, min(h - 28, back_rect.bottom + 30), size=15)

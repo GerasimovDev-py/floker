@@ -1,3 +1,9 @@
 {
-  "bank": 148
+  "bank": 997,
+  "settings": {
+    "resolution_index": 3,
+    "sfx_volume": 10,
+    "music_volume": 30
+  },
+  "difficulty": "normal"
 }

@@ -6,6 +6,7 @@ from ..constants import (
     BASE_DAMAGE,
     BASE_HEIGHT,
     BASE_MAX_HP,
+    FOUNDATION_HEIGHT,
     HEIGHT,
     WHITE,
     WIDTH,
@@ -13,24 +14,7 @@ from ..constants import (
 from ..sprites import make_glow_texture
 from ..ui.fonts import draw_text
 
-_turret_cache: pygame.Surface | None = None
 _cyan_glow: pygame.Surface | None = None
-
-
-def _build_turret() -> pygame.Surface:
-    surf = pygame.Surface((32, 26), pygame.SRCALPHA)
-    for bx in (11, 19):
-        pygame.draw.rect(surf, (72, 82, 98), (bx - 2, 0, 4, 14))
-        pygame.draw.rect(surf, (150, 165, 185), (bx - 2, 0, 2, 13))
-        pygame.draw.rect(surf, (40, 46, 58), (bx - 2, 0, 4, 2))
-    pts = [(4, 25), (4, 17), (9, 10), (23, 10), (28, 17), (28, 25)]
-    pygame.draw.polygon(surf, (74, 88, 110), pts)
-    pygame.draw.polygon(surf, (130, 150, 180), [(9, 10), (23, 10), (25, 14), (7, 14)])
-    pygame.draw.polygon(surf, (35, 42, 56), pts, width=1)
-    pygame.draw.rect(surf, (50, 60, 76), (2, 22, 28, 4))
-    pygame.draw.circle(surf, (90, 230, 255), (16, 15), 3)
-    pygame.draw.circle(surf, (210, 250, 255), (16, 15), 1)
-    return surf
 
 
 def _build_body(width: int) -> pygame.Surface:
@@ -60,43 +44,77 @@ def _build_body(width: int) -> pygame.Surface:
 
 class Base:
     def __init__(self) -> None:
-        global _turret_cache, _cyan_glow
-        if _turret_cache is None:
-            _turret_cache = _build_turret()
+        global _cyan_glow
+        if _cyan_glow is None:
             _cyan_glow = make_glow_texture(20, (60, 200, 255))
 
         self.max_hp = BASE_MAX_HP
         self.hp = self.max_hp
         self.height = BASE_HEIGHT
+        self.foundation_height = FOUNDATION_HEIGHT
         self._body: pygame.Surface | None = None
         self._body_w = 0
-        self._turrets_x: list[int] = []
+        self._foundation: pygame.Surface | None = None
+        self._foundation_w = 0
+        self._glow_strip: pygame.Surface | None = None
+        self._glow_strip_w = 0
+        self.hit_flash_until = 0
         self.rect = pygame.Rect(0, HEIGHT - self.height, WIDTH, self.height)
         self.sync_screen(WIDTH, HEIGHT)
+
+    @property
+    def deck_top(self) -> int:
+        """Верхняя палуба металлического фундамента, на которой стоят турели и патрулируют солдаты."""
+        return self.rect.top - self.foundation_height
 
     def sync_screen(self, w: int, h: int) -> None:
         self.rect = pygame.Rect(0, h - self.height, w, self.height)
         if w != self._body_w or self._body is None:
             self._body = _build_body(w)
             self._body_w = w
-            self._turrets_x = list(range(28, max(29, w - 28), 72))
+        if w != self._foundation_w or self._foundation is None:
+            self._foundation = _build_foundation(w, self.foundation_height)
+            self._foundation_w = w
 
     def take_damage(self, amount: int = BASE_DAMAGE) -> None:
         self.hp = max(0, self.hp - amount)
+        self.hit_flash_until = pygame.time.get_ticks() + 260
 
     @property
     def is_destroyed(self) -> bool:
         return self.hp <= 0
 
-    def draw(self, surface: pygame.Surface) -> None:
-        glow = pygame.transform.smoothscale(_cyan_glow, (max(200, surface.get_width() // 4), 36))
-        for gx in range(60, surface.get_width(), 150):
-            surface.blit(glow, glow.get_rect(center=(gx, self.rect.top)), special_flags=pygame.BLEND_RGB_ADD)
-        pygame.draw.line(surface, (90, 220, 255), (0, self.rect.top - 1), (surface.get_width(), self.rect.top - 1), 2)
+    def draw_front_handrail(self, surface: pygame.Surface) -> None:
+        """Нижний передний поручень и световые маячки поверх палубы (после турелей и солдат)."""
+        w = surface.get_width()
+        deck_y = self.deck_top
+        # Низкая передняя балка палубы, не закрывающая бойцов и стволы
+        pygame.draw.rect(surface, (30, 38, 50), (0, deck_y + 4, w, 5))
+        pygame.draw.line(surface, (148, 164, 184), (0, deck_y + 4), (w, deck_y + 4), 1)
+        for x in range(48, w, 120):
+            pygame.draw.circle(surface, (255, 185, 50), (x, deck_y + 6), 2)
 
-        for tx in self._turrets_x:
-            surface.blit(_turret_cache, (tx - 16, self.rect.top - 21))
+    def draw(self, surface: pygame.Surface) -> None:
+        now = pygame.time.get_ticks()
+        w = surface.get_width()
+        gw = max(200, w // 4)
+        if self._glow_strip is None or self._glow_strip_w != gw:
+            self._glow_strip = pygame.transform.smoothscale(_cyan_glow, (gw, 36))
+            self._glow_strip_w = gw
+        glow = self._glow_strip
+        for gx in range(60, w, 150):
+            surface.blit(glow, glow.get_rect(center=(gx, self.rect.top)), special_flags=pygame.BLEND_RGB_ADD)
+
+        # Металлический фундамент с задними поручнями (турели и бойцы рисуются позже — стоят на нём)
+        if self._foundation is not None:
+            surface.blit(self._foundation, (0, self.deck_top - 20))
+        # Передний корпус базы с HP-полоской рисуется поверх нижней кромки фундамента
         surface.blit(self._body, (0, self.rect.top))
+
+        if now < self.hit_flash_until:
+            flash = pygame.Surface((w, self.foundation_height + self.height + 20), pygame.SRCALPHA)
+            flash.fill((255, 70, 50, 85))
+            surface.blit(flash, (0, self.deck_top - 20))
 
         bar_rect = pygame.Rect(16, self.rect.top + 6, self.rect.width - 32, 19)
         hp_ratio = self.hp / self.max_hp
@@ -126,3 +144,40 @@ class Base:
             surface, f"БАЗА   {self.hp} / {self.max_hp} HP", bar_rect.center,
             17, WHITE, bold=True, shadow=True, anchor="center",
         )
+
+
+def _build_foundation(width: int, height: int) -> pygame.Surface:
+    """Металлическая платформа с рёбрами, заклёпками и задними защитными поручнями (высота ~height+20)."""
+    rail_h = 20
+    surf = pygame.Surface((width, height + rail_h), pygame.SRCALPHA)
+    dy = rail_h  # координата верхней палубы внутри спрайта (снизу ляжет на deck_top..rect.top)
+
+    # Задние поручни: вертикальные стойки и два металлических перила
+    for x in range(8, width - 4, 76):
+        pygame.draw.rect(surf, (62, 74, 92), (x, dy - 18, 4, 20))
+        pygame.draw.line(surf, (152, 170, 192), (x + 1, dy - 17), (x + 1, dy + 1), 1)
+    for ry in (dy - 16, dy - 8):
+        pygame.draw.line(surf, (34, 42, 54), (0, ry + 1), (width, ry + 1), 3)
+        pygame.draw.line(surf, (118, 134, 156), (0, ry), (width, ry), 2)
+
+    # Металлическая палуба с градиентом и рифлением
+    for y in range(dy, dy + height):
+        t = (y - dy) / max(1, height - 1)
+        col = (round(82 - 48 * t), round(94 - 54 * t), round(112 - 64 * t))
+        pygame.draw.line(surf, col, (0, y), (width, y))
+
+    # Несущие двутавровые балки и диагональные связи
+    for x in range(0, width, 64):
+        pygame.draw.rect(surf, (24, 30, 40), (x, dy + 4, 7, height - 4))
+        pygame.draw.rect(surf, (98, 114, 136), (x + 1, dy + 4, 2, height - 4))
+        pygame.draw.line(surf, (38, 48, 62), (x + 7, dy + 8), (min(width, x + 64), dy + height - 3), 2)
+        pygame.draw.circle(surf, (168, 184, 204), (x + 3, dy + 8), 1)
+
+    # Верхняя стальная плита палубы и жёлто-чёрная сигнальная кромка слева/справа
+    pygame.draw.rect(surf, (38, 48, 62), (0, dy - 1, width, 6))
+    pygame.draw.rect(surf, (166, 182, 202), (0, dy - 1, width, 2))
+    for sx in (8, width - 70):
+        for i in range(0, 56, 10):
+            pts = [(sx + i, dy + 6), (sx + i + 5, dy + 6), (sx + i + 10, dy + 11), (sx + i + 5, dy + 11)]
+            pygame.draw.polygon(surf, (214, 172, 46), pts)
+    return surf

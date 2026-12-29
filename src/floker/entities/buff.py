@@ -18,11 +18,13 @@ from ..sprites import get_buff_glow, get_buff_sprite
 class Buff:
     """Падающий бонус на экране."""
 
-    def __init__(self, x: int) -> None:
-        self.rect = pygame.Rect(x, -BUFF_SIZE, BUFF_SIZE, BUFF_SIZE)
+    def __init__(self, x: int, y: float | None = None) -> None:
+        self.rect = pygame.Rect(x, round(-BUFF_SIZE if y is None else y), BUFF_SIZE, BUFF_SIZE)
+        self.y = float(self.rect.y)
 
     def update(self) -> None:
-        self.rect.y += BUFF_SPEED
+        self.y += BUFF_SPEED
+        self.rect.y = round(self.y)
 
     def is_offscreen(self, screen_height: int) -> bool:
         return self.rect.top > screen_height
