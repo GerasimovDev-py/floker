@@ -280,6 +280,28 @@ class EnemyDreadnought:
             self.turret_angles[i] = math.pi / 2 + math.sin(self.age_s * 1.3 + i) * 0.12
         self.rect.center = (round(self.x), round(self.y))
 
+    def _turret_desired_angle(
+        self,
+        index: int,
+        px: float,
+        py: float,
+        vx: float,
+        vy: float,
+        bullet_px_s: float,
+        mount_pos: tuple[float, float] | None = None,
+    ) -> float:
+        """Угол наведения с двухпроходным упреждением скорости цели (точка перехвата снаряда)."""
+        mx, my = mount_pos if mount_pos is not None else self.turret_world(index)
+        speed = max(1.0, bullet_px_s)
+        t_lead = min(1.2, math.hypot(px - mx, py - my) / speed)
+        for _ in range(2):
+            aim_x = px + vx * t_lead
+            aim_y = py + vy * t_lead
+            t_lead = min(1.2, math.hypot(aim_x - mx, aim_y - my) / speed)
+        aim_x = px + vx * t_lead
+        aim_y = py + vy * t_lead
+        return math.atan2(aim_y - my, aim_x - mx)
+
     def update(self, now: int, player, sw: int, sh: int) -> list[EnemyBullet]:
         if self._last_update_ms is None:
             dt_s = 1.0 / 75.0
@@ -322,16 +344,12 @@ class EnemyDreadnought:
             d.y += (ty - d.y) * min(1.0, dt_s * 10.0)
             d.rect.center = (round(d.x), round(d.y))
 
-        # Наведение всех 6 турелей с упреждением
+        # Наведение всех 6 турелей с полным баллистическим упреждением движения цели
         bullet_px_s = BOSS_TURRET_BULLET_SPEED * 75.0
         px, py = player.rect.center
         for i in range(6):
             mx, my = self.turret_world(i)
-            dist = math.hypot(px - mx, py - my)
-            t_lead = min(1.1, dist / max(1.0, bullet_px_s)) * 0.75
-            aim_x = px + player.vx * t_lead
-            aim_y = py + player.vy * t_lead
-            des_ang = math.atan2(aim_y - my, aim_x - mx)
+            des_ang = self._turret_desired_angle(i, px, py, player.vx, player.vy, bullet_px_s, (mx, my))
             self.turret_angles[i] = _rotate_towards(self.turret_angles[i], des_ang, BOSS_TURRET_TURN_SPEED * dt_s)
 
         # Почерёдная стрельба турель за турелью (0 -> 1 -> 2 -> 3 -> 4 -> 5 -> 0)
@@ -340,21 +358,22 @@ class EnemyDreadnought:
             i = self.fire_index % 6
             mx, my = self.turret_world(i)
             ta = self.turret_angles[i]
-            px_t, py_t = player.rect.center
-            err = abs(_wrap_angle(math.atan2(py_t - my, px_t - mx) - ta))
-            if err < 0.55:
-                jitter = 0.04 * math.sin(self.age_s * 31.0 + i * 2.1)
+            des_ang = self._turret_desired_angle(i, px, py, player.vx, player.vy, bullet_px_s, (mx, my))
+            # Стреляем только когда ствол действительно доведён на точку упреждения (порог ~10°, не 31°)
+            err = abs(_wrap_angle(des_ang - ta))
+            if err < 0.18:
+                jitter = 0.012 * math.sin(self.age_s * 31.0 + i * 2.1)
                 a = ta + jitter
                 bx = mx + math.cos(ta) * 25.0
                 by = my + math.sin(ta) * 25.0
                 shots.append(EnemyBullet(bx, by, (math.cos(a), math.sin(a)),
                                          damage=BOSS_TURRET_DAMAGE, speed=BOSS_TURRET_BULLET_SPEED))
-                self.turret_flash_until[i] = now + 75
+                self.turret_flash_until[i] = now + 60
                 self.fire_index = (self.fire_index + 1) % 6
                 self.next_turret_shot = now + BOSS_TURRET_INTERVAL_MS
             else:
                 # Турель ещё доворачивается — короткая проверка и стреляем именно ей (очерёдность сохраняется)
-                self.next_turret_shot = now + 40
+                self.next_turret_shot = now + 25
         return shots
 
     # ---------- Отрисовка ----------

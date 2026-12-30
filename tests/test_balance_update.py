@@ -194,10 +194,13 @@ class SoldierWeaponAndSoundTests(unittest.TestCase):
 
     def test_wave7_asteroid_speed_surge_and_boss_tempo(self) -> None:
         from floker.constants import (
+            BOSS_DRONE_HP,
             BOSS_DRONE_RESPAWN_MS,
             BOSS_MAX_HP,
+            BOSS_TURRET_BULLET_SPEED,
             BOSS_TURRET_INTERVAL_MS,
         )
+        from floker.entities import EnemyDreadnought
         from floker.systems.waves import WaveManager
 
         w = WaveManager()
@@ -212,8 +215,42 @@ class SoldierWeaponAndSoundTests(unittest.TestCase):
         self.assertGreater(fast12, fast7, "после 7-й скорость продолжает расти")
 
         self.assertGreaterEqual(BOSS_MAX_HP, 12000)
-        self.assertLessEqual(BOSS_TURRET_INTERVAL_MS, 200, "турели линкора стреляют быстро")
-        self.assertLessEqual(BOSS_DRONE_RESPAWN_MS, 6000, "новые дроны вылетают быстро")
+        self.assertGreaterEqual(BOSS_DRONE_HP, 1400, "у дронов линкора большой запас HP")
+        self.assertLessEqual(BOSS_TURRET_INTERVAL_MS, 130, "турели линкора стреляют быстро")
+        self.assertLessEqual(BOSS_DRONE_RESPAWN_MS, 3500, "новые дроны вылетают очень быстро")
+
+        # Точность: лучи снарядов по неподвижной цели проходят близко к ней, очерёдность сохраняется
+        from floker.entities import Player
+
+        boss = EnemyDreadnought(640, 1280, 720)
+        now = 50_000
+        boss.start_combat(now)
+        player = Player()
+        player.rect.center = (640, 620)
+        player.vx = player.vy = 0.0
+        rays: list[tuple[float, float, float, float]] = []
+        order = []
+        for _ in range(300):  # 6 секунд модельного времени с шагом 20 мс
+            now += 20
+            shots = boss.update(now, player, 1280, 720)
+            for b in shots:
+                rays.append((b.x, b.y, b.vx, b.vy))
+                order.append((boss.fire_index - 1) % 6)
+
+        self.assertGreaterEqual(len(rays), 20, "турели стреляют плотно")
+        self.assertEqual(order, [i % 6 for i in range(len(order))], "очерёдность 6 турелей сохраняется")
+
+        px, py = player.rect.center
+        close_hits = 0
+        for x0, y0, vx, vy in rays:
+            len_sq = max(1e-6, vx * vx + vy * vy)
+            # Ближайшая точка траектории снаряда к центру игрока (в пределах дальности полёта)
+            t_hit = max(0.0, min(120.0, ((px - x0) * vx + (py - y0) * vy) / len_sq))
+            cx, cy = x0 + vx * t_hit, y0 + vy * t_hit
+            if math.hypot(px - cx, py - cy) <= 26.0:
+                close_hits += 1
+        self.assertGreaterEqual(close_hits / len(rays), 0.85,
+                                f"снаряды должны точно ложиться в цель ({close_hits}/{len(rays)})")
 
 
 if __name__ == "__main__":
