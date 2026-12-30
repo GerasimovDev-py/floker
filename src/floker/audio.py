@@ -54,7 +54,15 @@ _AMBIENT_CHORDS = [
 
 
 def _project_audio_dir() -> Path:
-    root_dir = Path(__file__).resolve().parents[2] / "assets" / "audio"
+    from .paths import audio_cache_dir, is_frozen, resource_dir
+
+    if is_frozen():
+        # Установленная в Program Files игра не должна писать в папку программы — кэшируем звуки в профиле пользователя
+        try:
+            return audio_cache_dir()
+        except OSError:
+            pass
+    root_dir = resource_dir() / "assets" / "audio"
     try:
         root_dir.mkdir(parents=True, exist_ok=True)
         test = root_dir / ".write_test"
@@ -431,10 +439,23 @@ _ASSET_VERSION = "6"
 
 
 def ensure_audio_assets() -> Path:
-    """Обновляет синтезированные WAV при смене версии."""
+    """Обновляет синтезированные WAV при смене версии (в сборке копирует готовые WAV из пакета мгновенно)."""
+    import shutil
+
+    from .paths import resource_dir
+
     audio_dir = _project_audio_dir()
+    bundled_dir = resource_dir() / "assets" / "audio"
     version_file = audio_dir / ".version"
-    need_regen = not version_file.exists() or version_file.read_text(encoding="utf-8") != _ASSET_VERSION
+    try:
+        need_regen = not version_file.exists() or version_file.read_text(encoding="utf-8") != _ASSET_VERSION
+    except OSError:
+        need_regen = True
+    bundled_version_ok = False
+    try:
+        bundled_version_ok = (bundled_dir / ".version").read_text(encoding="utf-8") == _ASSET_VERSION
+    except OSError:
+        bundled_version_ok = False
 
     files = {
         "ambient_menu.wav": (lambda: _synth_ambient(), 0.34),
@@ -450,10 +471,23 @@ def ensure_audio_assets() -> Path:
     }
     for name, (synth, peak) in files.items():
         target = audio_dir / name
-        if need_regen or not target.exists():
+        if not need_regen and target.exists():
+            continue
+        bundled_wav = bundled_dir / name
+        copied = False
+        if bundled_version_ok and bundled_wav.exists() and bundled_wav.resolve() != target.resolve():
+            try:
+                shutil.copy2(bundled_wav, target)
+                copied = True
+            except OSError:
+                copied = False
+        if not copied:
             _write_wav(target, synth(), peak)
 
-    version_file.write_text(_ASSET_VERSION, encoding="utf-8")
+    try:
+        version_file.write_text(_ASSET_VERSION, encoding="utf-8")
+    except OSError:
+        pass
     return audio_dir
 
 
@@ -682,6 +716,16 @@ class SoundManager:
                 pygame.mixer.music.unpause()
         except pygame.error:
             pass
+
+    def shutdown(self) -> None:
+        """Останавливает музыку и все звуковые каналы перед выходом (полную выгрузку микшера делает pygame.quit())."""
+        try:
+            if pygame.mixer.get_init():
+                pygame.mixer.music.stop()
+                pygame.mixer.stop()
+        except pygame.error:
+            pass
+        self._music_loaded = False
 
     def pause_music(self) -> None:
         if self.available and self._music_loaded:

@@ -13,7 +13,9 @@ from pathlib import Path
 
 import pygame
 
-TEXTURES_DIR = Path(__file__).resolve().parents[2] / "textures"
+from .paths import resource_dir
+
+TEXTURES_DIR = resource_dir() / "textures"
 
 _image_cache: dict[tuple[str, bool], pygame.Surface | None] = {}
 _anim_cache: dict[str, dict | None] = {}

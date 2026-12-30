@@ -7,6 +7,7 @@ from pathlib import Path
 import pygame
 
 from .audio import SoundManager
+from .paths import apply_windows_app_identity, resource_dir
 from .constants import (
     BANK_DEPOSIT_BONUS,
     BOSS_CUTSCENE_MS,
@@ -102,6 +103,8 @@ class Game:
     def __init__(self, save_path: Path | None = None) -> None:
         pygame.mixer.pre_init(44100, -16, 2, 512)
         pygame.init()
+        apply_windows_app_identity()
+        self._set_window_icon()
         self.bank_storage = BankStorage(path=save_path)
         saved_settings = self.bank_storage.get_settings()
         initial_resolution = RESOLUTIONS[saved_settings["resolution_index"]]
@@ -170,14 +173,31 @@ class Game:
         self.audio.set_music_volume(self.menu.music_volume / 100)
         self.audio.start_menu_music()
 
-    def run(self) -> None:
-        while self.running:
-            self.clock.tick(FPS)
-            self._handle_events()
-            if self.state == PLAYING:
-                self._update()
-            self._draw()
+    def _set_window_icon(self) -> None:
+        """Устанавливает иконку окна и панели задач (до создания окна set_mode это важно для Windows)."""
+        try:
+            icon_path = resource_dir() / "assets" / "icon_256.png"
+            if icon_path.exists():
+                icon = pygame.image.load(str(icon_path))
+                pygame.display.set_icon(icon)
+        except pygame.error:
+            pass
+
+    def _shutdown(self) -> None:
+        """Корректно останавливает звук и SDL при любом выходе из цикла (крестик, Alt+F4, F5-перезапуск не мешает)."""
+        self.audio.shutdown()
         pygame.quit()
+
+    def run(self) -> None:
+        try:
+            while self.running:
+                self.clock.tick(FPS)
+                self._handle_events()
+                if self.state == PLAYING:
+                    self._update()
+                self._draw()
+        finally:
+            self._shutdown()
 
     def _start_game(self, level: int = 1) -> None:
         self.current_level = level
@@ -455,9 +475,13 @@ class Game:
 
     def _handle_events(self) -> None:
         for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                self.bank_storage.save()
-                self._save_menu_settings()
+            if event.type in (pygame.QUIT, pygame.WINDOWCLOSE):
+                # Крестик окна, Alt+F4 и «Завершить задачу» в диспетчере задач шлют мягкое закрытие окна
+                try:
+                    self.bank_storage.save()
+                    self._save_menu_settings()
+                except Exception:
+                    pass
                 self.running = False
                 continue
 
@@ -1249,4 +1273,9 @@ class Game:
 
 
 def main() -> None:
-    Game().run()
+    apply_windows_app_identity()
+    game = Game()
+    try:
+        game.run()
+    except KeyboardInterrupt:
+        game._shutdown()

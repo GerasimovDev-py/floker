@@ -5,6 +5,7 @@ import random
 
 import pygame
 
+from .paths import resource_dir
 from .textures import get_texture
 
 # Кэши спрайтов, чтобы не перерисовывать их каждый кадр
@@ -993,10 +994,10 @@ def get_soldier_sprite(facing_left: bool = False) -> pygame.Surface:
         _soldier_sprites[facing_left] = tex
         return tex
 
-    from pathlib import Path
+
 
     img = None
-    asset_path = Path(__file__).resolve().parents[2] / "assets" / "sprites" / "soldier_trooper.png"
+    asset_path = resource_dir() / "assets" / "sprites" / "soldier_trooper.png"
     try:
         if asset_path.exists():
             raw = pygame.image.load(str(asset_path)).convert_alpha()
@@ -1034,10 +1035,10 @@ def get_soldier_rifle_sprite() -> pygame.Surface:
     if tex is not None:
         _soldier_rifle_sprite = tex
         return tex
-    from pathlib import Path
+
 
     img = None
-    asset_path = Path(__file__).resolve().parents[2] / "assets" / "sprites" / "soldier_rifle.png"
+    asset_path = resource_dir() / "assets" / "sprites" / "soldier_rifle.png"
     try:
         if asset_path.exists():
             raw = pygame.image.load(str(asset_path)).convert_alpha()

@@ -132,7 +132,8 @@ def build_space_station_sprite(width: int = _W) -> pygame.Surface:
     global _ref_sprite_cache
     from pathlib import Path
 
-    ref_path = Path(__file__).resolve().parents[2] / "example" / "station.png"
+    from ..paths import resource_dir
+    ref_path = resource_dir() / "example" / "station.png"
     if ref_path.exists():
         if _ref_sprite_cache is None:
             _ref_sprite_cache = extract_station_from_reference(ref_path)

@@ -1,0 +1,10 @@
+# Сборочные инструменты и артефакты установщика
+.tools/
+build/
+dist/
+installer_output/
+
+# Локальные кэши и временные файлы
+__pycache__/
+*.py[cod]
+.pytest_cache/

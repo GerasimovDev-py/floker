@@ -8,6 +8,7 @@ from pathlib import Path
 import pygame
 
 from ..constants import DIFFICULTIES, HEIGHT, MAX_STATION_UPGRADE_LEVEL, RESOLUTIONS, TOTAL_LEVELS, WIDTH
+from ..paths import default_save_path
 from .progression import STATION_UPGRADES, is_station_upgrade_unlocked, station_upgrade_cost, xp_to_next
 
 
@@ -19,7 +20,7 @@ class BankStorage:
 
     def __init__(self, path: Path | None = None) -> None:
         if path is None:
-            path = Path(__file__).resolve().parents[2] / "floker_save.json"
+            path = default_save_path()
         self.path = path
         self.bank = 0
         self._data: dict = {}

@@ -149,7 +149,7 @@ class BossSandboxGame(Game):
                     self._update()
                 self._draw()
         finally:
-            self.audio.pause_music()
+            self.audio.shutdown()
             pygame.quit()
 
     def _draw(self) -> None:
