@@ -130,7 +130,7 @@ class SoldierWeaponAndSoundTests(unittest.TestCase):
     def test_soldier_rifle_aligned_and_strong_anti_asteroid_fire(self) -> None:
         self.assertLess(SOLDIER_FIRE_INTERVAL_MS, 330, "оперативная группа стреляет часто")
         self.assertGreater(ENEMY_LIGHT_HP, 80)
-        self.assertEqual((FRIGATE_SHIELD_MAX, FRIGATE_HP_MAX), (120, 200))
+        self.assertEqual((FRIGATE_SHIELD_MAX, FRIGATE_HP_MAX), (260, 580))
 
         body = get_soldier_sprite(False)
         rifle = get_soldier_rifle_sprite()
@@ -191,6 +191,29 @@ class SoldierWeaponAndSoundTests(unittest.TestCase):
         surf = pygame.Surface((120, 120), pygame.SRCALPHA)
         draw_item_icon(surf, "repair", (60, 60), 64)
         self.assertIsNotNone(surf.get_bounding_rect(min_alpha=10))
+
+    def test_wave7_asteroid_speed_surge_and_boss_tempo(self) -> None:
+        from floker.constants import (
+            BOSS_DRONE_RESPAWN_MS,
+            BOSS_MAX_HP,
+            BOSS_TURRET_INTERVAL_MS,
+        )
+        from floker.systems.waves import WaveManager
+
+        w = WaveManager()
+        w.wave = 6
+        slow6 = w.speed_multiplier
+        w.wave = 7
+        fast7 = w.speed_multiplier
+        w.wave = 12
+        fast12 = w.speed_multiplier
+        self.assertLess(slow6, 1.5, "до 7-й волны скорость астероидов растёт плавно")
+        self.assertGreaterEqual(fast7, slow6 * 2.0, "с 7-й волны астероиды летят в разы быстрее")
+        self.assertGreater(fast12, fast7, "после 7-й скорость продолжает расти")
+
+        self.assertGreaterEqual(BOSS_MAX_HP, 12000)
+        self.assertLessEqual(BOSS_TURRET_INTERVAL_MS, 200, "турели линкора стреляют быстро")
+        self.assertLessEqual(BOSS_DRONE_RESPAWN_MS, 6000, "новые дроны вылетают быстро")
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ from ..constants import (
     FRIGATE_MISSILE_HP,
     FRIGATE_MISSILE_SPEED_PX_S,
 )
+from ..textures import blit_anim_frame, get_scaled_surface, get_texture
 
 _MISSILE_SPRITE: pygame.Surface | None = None
 
@@ -18,6 +19,10 @@ def _get_missile_sprite() -> pygame.Surface:
     global _MISSILE_SPRITE
     if _MISSILE_SPRITE is not None:
         return _MISSILE_SPRITE
+    tex = get_texture("projectiles/missile_frigate.png")
+    if tex is not None:
+        _MISSILE_SPRITE = tex
+        return tex
     ss = 3
     w, h = 22, 38
     surf = pygame.Surface((w * ss, h * ss), pygame.SRCALPHA)
@@ -109,41 +114,51 @@ class BaseMissile:
             if pa >= 1.0:
                 break
             pygame.draw.line(surface, (112, 24, 34), self._point_at(pa), self._point_at(min(1.0, pb)), 1)
-        blink = 0.55 + 0.45 * math.sin(now * 0.016)
         tx, ty = round(self.tx), round(self.ty)
-        pygame.draw.circle(surface, (round(120 + 95 * blink), 35, 48), (tx, ty), 15, width=2)
-        pygame.draw.circle(surface, (round(90 + 80 * blink), 28, 40), (tx, ty), 5)
+        if not blit_anim_frame(surface, "missile_marker", now // 85, (tx, ty)):
+            blink = 0.55 + 0.45 * math.sin(now * 0.016)
+            pygame.draw.circle(surface, (round(120 + 95 * blink), 35, 48), (tx, ty), 15, width=2)
+            pygame.draw.circle(surface, (round(90 + 80 * blink), 28, 40), (tx, ty), 5)
 
-        # Дымный шлейф с ярким реактивным хвостом
+        # Дымный шлейф — мягкие спрайты дыма вместо рисования кругов
         n = len(self.smoke)
+        smoke_src = get_texture("particles/particle_smoke.png")
         for i, pt in enumerate(self.smoke):
-            r = 2 + round(6 * (i + 1) / max(1, n))
-            shade = 45 + round(50 * (i + 1) / max(1, n))
-            pygame.draw.circle(surface, (shade, shade - 4, shade), pt, r)
+            frac = (i + 1) / max(1, n)
+            r = 2 + round(6 * frac)
+            if smoke_src is not None:
+                d = r * 2
+                sp = get_scaled_surface(smoke_src, "missile_smoke", d, d, round(70 + 130 * frac))
+                surface.blit(sp, sp.get_rect(center=pt))
+            else:
+                shade = 45 + round(50 * frac)
+                pygame.draw.circle(surface, (shade, shade - 4, shade), pt, r)
 
         deg = -math.degrees(self.angle) - 90
         rot = pygame.transform.rotozoom(_get_missile_sprite(), deg, 1.0)
         surface.blit(rot, rot.get_rect(center=self.rect.center))
 
-        # Оранжевое пламя из хвоста
+        # Оранжевое пламя из хвоста (спрайтовая анимация)
         fwd = (math.cos(self.angle), math.sin(self.angle))
         side = (-math.sin(self.angle), math.cos(self.angle))
         ex, ey = self.x - fwd[0] * 16, self.y - fwd[1] * 16
-        flick = 11.0 + 4.0 * math.sin(now * 0.06)
-        tip = (ex - fwd[0] * flick, ey - fwd[1] * flick)
-        pygame.draw.polygon(surface, (255, 140, 30), [
-            tip, (ex + side[0] * 4, ey + side[1] * 4), (ex - side[0] * 4, ey - side[1] * 4)
-        ])
-        pygame.draw.circle(surface, (255, 235, 170), (round(ex), round(ey)), 3)
+        if not blit_anim_frame(surface, "missile_thruster", now // 42, (ex, ey), rot_deg=deg, use_pivot=True):
+            flick = 11.0 + 4.0 * math.sin(now * 0.06)
+            tip = (ex - fwd[0] * flick, ey - fwd[1] * flick)
+            pygame.draw.polygon(surface, (255, 140, 30), [
+                tip, (ex + side[0] * 4, ey + side[1] * 4), (ex - side[0] * 4, ey - side[1] * 4)
+            ])
+            pygame.draw.circle(surface, (255, 235, 170), (round(ex), round(ey)), 3)
 
         # Яркие красные угловые скобы оповещения — игрок сразу замечает цель-ракету
         pulse = 19 + round(2 * math.sin(now * 0.015))
         cx, cy = self.rect.center
-        for sx in (-1, 1):
-            for sy in (-1, 1):
-                px, py = cx + sx * pulse, cy + sy * pulse
-                pygame.draw.line(surface, (255, 70, 80), (px - sx * 6, py), (px, py), 2)
-                pygame.draw.line(surface, (255, 70, 80), (px, py - sy * 6), (px, py), 2)
+        if not blit_anim_frame(surface, "missile_brackets", now // 85, (cx, cy)):
+            for sx in (-1, 1):
+                for sy in (-1, 1):
+                    px, py = cx + sx * pulse, cy + sy * pulse
+                    pygame.draw.line(surface, (255, 70, 80), (px - sx * 6, py), (px, py), 2)
+                    pygame.draw.line(surface, (255, 70, 80), (px, py - sy * 6), (px, py), 2)
 
         # Маленькая шкала прочности ракеты
         bar = pygame.Rect(cx - 16, cy - pulse - 10, 32, 4)

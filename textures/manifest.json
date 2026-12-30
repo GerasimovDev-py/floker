@@ -1,0 +1,452 @@
+{
+  "version": 1,
+  "sprites_dir": "textures/",
+  "animations": {
+    "soldier_walk": {
+      "path": "units/soldier_walk_sheet.png",
+      "frame_width": 37,
+      "frame_height": 52,
+      "frame_count": 8,
+      "pivot": [
+        18.089,
+        25.381
+      ],
+      "fps": 16.0,
+      "additive": false,
+      "bob_offsets": [
+        0.495,
+        0.0,
+        -0.495,
+        -0.0,
+        0.495,
+        0.0,
+        -0.495,
+        -0.0
+      ],
+      "hand_dx": [
+        10.2,
+        10.469,
+        10.575,
+        10.31,
+        10.2,
+        10.469,
+        10.575,
+        10.31
+      ],
+      "hand_dy": [
+        -5.825,
+        -6.03,
+        -6.405,
+        -6.203,
+        -5.825,
+        -6.03,
+        -6.405,
+        -6.203
+      ],
+      "stride_px": 17.333
+    },
+    "soldier_walk_left": {
+      "path": "units/soldier_walk_left_sheet.png",
+      "frame_width": 37,
+      "frame_height": 52,
+      "frame_count": 8,
+      "pivot": [
+        18.911,
+        25.381
+      ],
+      "fps": 16.0,
+      "additive": false,
+      "bob_offsets": [
+        0.495,
+        0.0,
+        -0.495,
+        -0.0,
+        0.495,
+        0.0,
+        -0.495,
+        -0.0
+      ],
+      "hand_dx": [
+        -10.2,
+        -10.469,
+        -10.575,
+        -10.31,
+        -10.2,
+        -10.469,
+        -10.575,
+        -10.31
+      ],
+      "hand_dy": [
+        -5.825,
+        -6.03,
+        -6.405,
+        -6.203,
+        -5.825,
+        -6.03,
+        -6.405,
+        -6.203
+      ],
+      "stride_px": 17.333
+    },
+    "turret_recoil": {
+      "path": "units/turret_recoil_sheet.png",
+      "frame_width": 112,
+      "frame_height": 112,
+      "frame_count": 8,
+      "pivot": [
+        56,
+        56
+      ],
+      "fps": 30,
+      "additive": false
+    },
+    "player_thruster": {
+      "path": "anim/player_thruster_sheet.png",
+      "frame_width": 36,
+      "frame_height": 48,
+      "frame_count": 8,
+      "pivot": [
+        18,
+        10
+      ],
+      "fps": 24.0,
+      "additive": false
+    },
+    "enemy_thruster": {
+      "path": "anim/enemy_thruster_sheet.png",
+      "frame_width": 40,
+      "frame_height": 54,
+      "frame_count": 8,
+      "pivot": [
+        20,
+        15
+      ],
+      "fps": 28.0,
+      "additive": false
+    },
+    "frigate_thruster": {
+      "path": "anim/frigate_thruster_sheet.png",
+      "frame_width": 32,
+      "frame_height": 46,
+      "frame_count": 8,
+      "pivot": [
+        16,
+        14
+      ],
+      "fps": 26.0,
+      "additive": false
+    },
+    "missile_thruster": {
+      "path": "anim/missile_thruster_sheet.png",
+      "frame_width": 28,
+      "frame_height": 36,
+      "frame_count": 6,
+      "pivot": [
+        14,
+        10
+      ],
+      "fps": 24.0,
+      "additive": false
+    },
+    "rocket_thruster": {
+      "path": "anim/rocket_thruster_sheet.png",
+      "frame_width": 28,
+      "frame_height": 42,
+      "frame_count": 8,
+      "pivot": [
+        14,
+        11
+      ],
+      "fps": 24.0,
+      "additive": false
+    },
+    "maneuver_puff": {
+      "path": "anim/maneuver_puff_sheet.png",
+      "frame_width": 16,
+      "frame_height": 16,
+      "frame_count": 4,
+      "pivot": [
+        8,
+        8
+      ],
+      "fps": 20.0,
+      "additive": false
+    },
+    "muzzle_turret": {
+      "path": "anim/muzzle_turret_sheet.png",
+      "frame_width": 96,
+      "frame_height": 96,
+      "frame_count": 8,
+      "pivot": [
+        48,
+        76
+      ],
+      "fps": 30.0,
+      "additive": false
+    },
+    "muzzle_soldier": {
+      "path": "anim/muzzle_soldier_sheet.png",
+      "frame_width": 40,
+      "frame_height": 40,
+      "frame_count": 6,
+      "pivot": [
+        20,
+        31
+      ],
+      "fps": 24.0,
+      "additive": false
+    },
+    "muzzle_enemy": {
+      "path": "anim/muzzle_enemy_sheet.png",
+      "frame_width": 40,
+      "frame_height": 40,
+      "frame_count": 6,
+      "pivot": [
+        20,
+        31
+      ],
+      "fps": 24.0,
+      "additive": false
+    },
+    "enemy_charge": {
+      "path": "anim/enemy_charge_sheet.png",
+      "frame_width": 64,
+      "frame_height": 64,
+      "frame_count": 8,
+      "pivot": [
+        32,
+        32
+      ],
+      "fps": 16.0,
+      "additive": true
+    },
+    "explosion_fire": {
+      "path": "anim/explosion_fire_sheet.png",
+      "frame_width": 128,
+      "frame_height": 128,
+      "frame_count": 16,
+      "pivot": [
+        64,
+        64
+      ],
+      "fps": 28.0,
+      "additive": false
+    },
+    "explosion_asteroid": {
+      "path": "anim/explosion_asteroid_sheet.png",
+      "frame_width": 128,
+      "frame_height": 128,
+      "frame_count": 16,
+      "pivot": [
+        64,
+        64
+      ],
+      "fps": 26.0,
+      "additive": false
+    },
+    "explosion_purple": {
+      "path": "anim/explosion_purple_sheet.png",
+      "frame_width": 128,
+      "frame_height": 128,
+      "frame_count": 16,
+      "pivot": [
+        64,
+        64
+      ],
+      "fps": 30.0,
+      "additive": false
+    },
+    "hit_spark": {
+      "path": "anim/hit_spark_sheet.png",
+      "frame_width": 64,
+      "frame_height": 64,
+      "frame_count": 8,
+      "pivot": [
+        32,
+        32
+      ],
+      "fps": 30.0,
+      "additive": false
+    },
+    "shockwave_fire": {
+      "path": "anim/shockwave_fire_sheet.png",
+      "frame_width": 192,
+      "frame_height": 192,
+      "frame_count": 16,
+      "pivot": [
+        96,
+        96
+      ],
+      "fps": 26.0,
+      "additive": false
+    },
+    "shockwave_cyan": {
+      "path": "anim/shockwave_cyan_sheet.png",
+      "frame_width": 192,
+      "frame_height": 192,
+      "frame_count": 16,
+      "pivot": [
+        96,
+        96
+      ],
+      "fps": 26.0,
+      "additive": false
+    },
+    "shockwave_purple": {
+      "path": "anim/shockwave_purple_sheet.png",
+      "frame_width": 192,
+      "frame_height": 192,
+      "frame_count": 16,
+      "pivot": [
+        96,
+        96
+      ],
+      "fps": 26.0,
+      "additive": false
+    },
+    "shield_spin": {
+      "path": "anim/shield_spin_sheet.png",
+      "frame_width": 192,
+      "frame_height": 208,
+      "frame_count": 16,
+      "pivot": [
+        96,
+        104
+      ],
+      "fps": 24.0,
+      "additive": false
+    },
+    "shield_hit": {
+      "path": "anim/shield_hit_sheet.png",
+      "frame_width": 240,
+      "frame_height": 240,
+      "frame_count": 8,
+      "pivot": [
+        120,
+        120
+      ],
+      "fps": 24.0,
+      "additive": false
+    },
+    "shield_break": {
+      "path": "anim/shield_break_sheet.png",
+      "frame_width": 300,
+      "frame_height": 330,
+      "frame_count": 12,
+      "pivot": [
+        150,
+        165
+      ],
+      "fps": 20.0,
+      "additive": false
+    },
+    "player_shield": {
+      "path": "anim/player_shield_sheet.png",
+      "frame_width": 80,
+      "frame_height": 80,
+      "frame_count": 8,
+      "pivot": [
+        40,
+        40
+      ],
+      "fps": 12.0,
+      "additive": false
+    },
+    "boss_field": {
+      "path": "anim/boss_field_sheet.png",
+      "frame_width": 280,
+      "frame_height": 340,
+      "frame_count": 12,
+      "pivot": [
+        140,
+        170
+      ],
+      "fps": 16.0,
+      "additive": false
+    },
+    "boss_drone_spin": {
+      "path": "ships/boss_drone_spin_sheet.png",
+      "frame_width": 56,
+      "frame_height": 56,
+      "frame_count": 8,
+      "pivot": [
+        28,
+        28
+      ],
+      "fps": 18.0,
+      "additive": false
+    },
+    "buff_pulse": {
+      "path": "anim/buff_pulse_sheet.png",
+      "frame_width": 96,
+      "frame_height": 96,
+      "frame_count": 8,
+      "pivot": [
+        48,
+        48
+      ],
+      "fps": 10.0,
+      "additive": true
+    },
+    "damage_fire": {
+      "path": "anim/damage_fire_sheet.png",
+      "frame_width": 32,
+      "frame_height": 32,
+      "frame_count": 8,
+      "pivot": [
+        16,
+        25
+      ],
+      "fps": 16.0,
+      "additive": false
+    },
+    "smoke_puff": {
+      "path": "anim/smoke_puff_sheet.png",
+      "frame_width": 48,
+      "frame_height": 48,
+      "frame_count": 8,
+      "pivot": [
+        24,
+        28
+      ],
+      "fps": 12.0,
+      "additive": false
+    },
+    "missile_marker": {
+      "path": "anim/missile_marker_sheet.png",
+      "frame_width": 40,
+      "frame_height": 40,
+      "frame_count": 8,
+      "pivot": [
+        20,
+        20
+      ],
+      "fps": 12.0,
+      "additive": false
+    },
+    "missile_brackets": {
+      "path": "anim/missile_brackets_sheet.png",
+      "frame_width": 64,
+      "frame_height": 64,
+      "frame_count": 8,
+      "pivot": [
+        32,
+        32
+      ],
+      "fps": 12.0,
+      "additive": false
+    },
+    "missile_bay": {
+      "path": "anim/missile_bay_sheet.png",
+      "frame_width": 24,
+      "frame_height": 24,
+      "frame_count": 6,
+      "pivot": [
+        12,
+        12
+      ],
+      "fps": 12.0,
+      "additive": false
+    }
+  }
+}

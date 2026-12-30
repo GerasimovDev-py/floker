@@ -12,6 +12,7 @@ from ..constants import (
     WIDTH,
 )
 from ..sprites import make_glow_texture
+from ..textures import get_texture
 from ..ui.fonts import draw_text
 
 _cyan_glow: pygame.Surface | None = None
@@ -46,7 +47,7 @@ class Base:
     def __init__(self) -> None:
         global _cyan_glow
         if _cyan_glow is None:
-            _cyan_glow = make_glow_texture(20, (60, 200, 255))
+            _cyan_glow = get_texture("glows/cyan_glow.png", alpha=False) or make_glow_texture(20, (60, 200, 255))
 
         self.max_hp = BASE_MAX_HP
         self.hp = self.max_hp
@@ -70,10 +71,30 @@ class Base:
     def sync_screen(self, w: int, h: int) -> None:
         self.rect = pygame.Rect(0, h - self.height, w, self.height)
         if w != self._body_w or self._body is None:
-            self._body = _build_body(w)
+            tile = get_texture("base/body_tile.png")
+            if tile is not None:
+                body = pygame.Surface((w, self.height), pygame.SRCALPHA)
+                tw = tile.get_width()
+                for tx in range(0, w, tw):
+                    body.blit(tile, (tx, 0))
+                hazard = get_texture("base/hazard_strip.png")
+                if hazard is not None:
+                    body.blit(hazard, (6, self.height - 6))
+                    body.blit(hazard, (w - 58, self.height - 6))
+                self._body = body
+            else:
+                self._body = _build_body(w)
             self._body_w = w
         if w != self._foundation_w or self._foundation is None:
-            self._foundation = _build_foundation(w, self.foundation_height)
+            ftile = get_texture("base/foundation_tile.png")
+            if ftile is not None and ftile.get_height() == self.foundation_height + 20:
+                found = pygame.Surface((w, self.foundation_height + 20), pygame.SRCALPHA)
+                fw = ftile.get_width()
+                for tx in range(0, w, fw):
+                    found.blit(ftile, (tx, 0))
+                self._foundation = found
+            else:
+                self._foundation = _build_foundation(w, self.foundation_height)
             self._foundation_w = w
 
     def take_damage(self, amount: int = BASE_DAMAGE) -> None:
@@ -88,7 +109,13 @@ class Base:
         """Нижний передний поручень и световые маячки поверх палубы (после турелей и солдат)."""
         w = surface.get_width()
         deck_y = self.deck_top
-        # Низкая передняя балка палубы, не закрывающая бойцов и стволы
+        # Низкая передняя балка палубы из плитки спрайта
+        ht = get_texture("base/handrail_tile.png")
+        if ht is not None:
+            tw = ht.get_width()
+            for tx in range(0, w, tw):
+                surface.blit(ht, (tx, deck_y))
+            return
         pygame.draw.rect(surface, (30, 38, 50), (0, deck_y + 4, w, 5))
         pygame.draw.line(surface, (148, 164, 184), (0, deck_y + 4), (w, deck_y + 4), 1)
         for x in range(48, w, 120):

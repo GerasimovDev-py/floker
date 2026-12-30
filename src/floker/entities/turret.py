@@ -17,6 +17,7 @@ from ..constants import (
     TURRET_TURN_SPEED,
 )
 from ..sprites import make_glow_texture
+from ..textures import blit_anim_frame, get_animation, get_texture
 from .asteroid import Asteroid
 
 _PIVOT_Y_OFFSET = 22  # центр вращения ствольной коробки над верхом базы
@@ -294,23 +295,35 @@ class Turret:
 
             if self.locked:
                 tx, ty = self.target_pos
-                r = 33
-                arm = 8
-                col = (120, 230, 245) if self.target_is_ship else (210, 165, 85)
-                for sx in (-1, 1):
-                    for sy in (-1, 1):
-                        px, py = tx + sx * r, ty + sy * r
-                        pygame.draw.line(surface, col, (px - sx * arm, py), (px, py), 2)
-                        pygame.draw.line(surface, col, (px, py - sy * arm), (px, py), 2)
+                lb = get_texture("ui/lock_brackets_ship.png" if self.target_is_ship else "ui/lock_brackets_asteroid.png")
+                if lb is not None:
+                    surface.blit(lb, lb.get_rect(center=(tx, ty)))
+                else:
+                    r = 33
+                    arm = 8
+                    col = (120, 230, 245) if self.target_is_ship else (210, 165, 85)
+                    for sx in (-1, 1):
+                        for sy in (-1, 1):
+                            px, py = tx + sx * r, ty + sy * r
+                            pygame.draw.line(surface, col, (px - sx * arm, py), (px, py), 2)
+                            pygame.draw.line(surface, col, (px, py - sy * arm), (px, py), 2)
 
-        self._draw_mount(surface, x, base_top)
+        mount_tex = get_texture("units/turret_mount_active.png" if self.target_pos is not None else "units/turret_mount_idle.png")
+        if mount_tex is not None:
+            surface.blit(mount_tex, (x - 32, base_top - 26))
+        else:
+            self._draw_mount(surface, x, base_top)
 
-        # Откат для спрайта квантуем по 8 шагам — кэшируются только 8 вариантов сборки
-        recoil_step = round(self.recoil * 7)
-        sprite = _ASSEMBLY_CACHE.get(recoil_step)
-        if sprite is None:
-            sprite = _build_assembly(recoil_step)
-            _ASSEMBLY_CACHE[recoil_step] = sprite
+        # Откат для спрайта квантуем по 8 шагам — кадры готового спрайт-листа (либо процедурный кэш)
+        recoil_step = max(0, min(7, round(self.recoil * 7)))
+        recoil_anim = get_animation("turret_recoil")
+        if recoil_anim is not None:
+            sprite = recoil_anim["frames"][recoil_step]
+        else:
+            sprite = _ASSEMBLY_CACHE.get(recoil_step)
+            if sprite is None:
+                sprite = _build_assembly(recoil_step)
+                _ASSEMBLY_CACHE[recoil_step] = sprite
         rotated = pygame.transform.rotozoom(sprite, -math.degrees(self.angle) - 90, 1.0)
         surface.blit(rotated, rotated.get_rect(center=origin))
 
@@ -340,18 +353,27 @@ class Turret:
                 pygame.draw.circle(surface, (round(220 * k), round(155 * k), round(60 * k)), (ex, ey), 7)
 
         if now < self.flash_until:
-            if _MUZZLE_GLOW is None:
-                _MUZZLE_GLOW = make_glow_texture(32, (255, 165, 55))
             muzzle = self.muzzle_position(origin)
-            glow = pygame.transform.smoothscale(_MUZZLE_GLOW, (58, 58))
+            deg = -math.degrees(self.angle) - 90
+            flash_progress = max(0.0, min(0.999, 1.0 - (self.flash_until - now) / 60.0))
+            drawn_any = False
             for off in (-6.2, 6.2):
                 mx = muzzle[0] + side[0] * off
                 my = muzzle[1] + side[1] * off
-                surface.blit(glow, glow.get_rect(center=(round(mx), round(my))), special_flags=pygame.BLEND_RGB_ADD)
-                tip = (mx + fwd[0] * 17, my + fwd[1] * 17)
-                left = (mx - fwd[0] * 3 + side[0] * 6, my - fwd[1] * 3 + side[1] * 6)
-                right = (mx - fwd[0] * 3 - side[0] * 6, my - fwd[1] * 3 - side[1] * 6)
-                pygame.draw.polygon(surface, (255, 155, 45), [tip, left, right])
-                inner = (mx + fwd[0] * 10, my + fwd[1] * 10)
-                pygame.draw.circle(surface, (255, 248, 210), (round(mx), round(my)), 4)
-                pygame.draw.line(surface, (255, 245, 205), (round(mx), round(my)), (round(inner[0]), round(inner[1])), 3)
+                drawn_any |= blit_anim_frame(surface, "muzzle_turret", flash_progress * 8, (mx, my),
+                                             rot_deg=deg, use_pivot=True)
+            if not drawn_any:
+                if _MUZZLE_GLOW is None:
+                    _MUZZLE_GLOW = get_texture("glows/muzzle_glow.png", alpha=False) or make_glow_texture(32, (255, 165, 55))
+                glow = pygame.transform.smoothscale(_MUZZLE_GLOW, (58, 58))
+                for off in (-6.2, 6.2):
+                    mx = muzzle[0] + side[0] * off
+                    my = muzzle[1] + side[1] * off
+                    surface.blit(glow, glow.get_rect(center=(round(mx), round(my))), special_flags=pygame.BLEND_RGB_ADD)
+                    tip = (mx + fwd[0] * 17, my + fwd[1] * 17)
+                    left = (mx - fwd[0] * 3 + side[0] * 6, my - fwd[1] * 3 + side[1] * 6)
+                    right = (mx - fwd[0] * 3 - side[0] * 6, my - fwd[1] * 3 - side[1] * 6)
+                    pygame.draw.polygon(surface, (255, 155, 45), [tip, left, right])
+                    inner = (mx + fwd[0] * 10, my + fwd[1] * 10)
+                    pygame.draw.circle(surface, (255, 248, 210), (round(mx), round(my)), 4)
+                    pygame.draw.line(surface, (255, 245, 205), (round(mx), round(my)), (round(inner[0]), round(inner[1])), 3)

@@ -6,6 +6,7 @@ import pygame
 
 from ..constants import ASTEROID_HP, ASTEROID_SPEED
 from ..sprites import build_asteroid_sprite
+from ..textures import get_scaled_texture
 
 
 class Asteroid:
@@ -16,7 +17,11 @@ class Asteroid:
         self.speed = float(speed)
         rng = random.Random()
 
-        self._image, _ = build_asteroid_sprite(size, rng)
+        variant = rng.randrange(8)
+        box = int(size * 2.5)
+        self._image = get_scaled_texture(f"asteroids/asteroid_{variant}.png", box, box)
+        if self._image is None:
+            self._image, _ = build_asteroid_sprite(size, rng)
         self.angle = rng.uniform(0, 360)
         self.spin = rng.uniform(-0.4, 0.4)  # медленное вращение скалы в полёте
 

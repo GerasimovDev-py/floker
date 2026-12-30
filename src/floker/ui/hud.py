@@ -4,7 +4,7 @@ import math
 
 import pygame
 
-from ..constants import WEAPON_NAMES
+from ..constants import TOTAL_WAVES, WEAPON_NAMES
 from ..systems.waves import WaveManager
 from .fonts import draw_text, text_width
 from .icons import draw_coin, draw_item_icon
@@ -143,14 +143,21 @@ class Hud:
         inner_w = center_panel.width - 32
         if waves.in_break:
             seconds_left = max(0, math.ceil((waves.break_ends_at - now) / 1000))
-            t1 = f"Передышка перед волной {waves.wave}"
+            t1 = f"Передышка перед волной {waves.wave}/{TOTAL_WAVES}"
             t2 = f"Отдых: {seconds_left} с"
             draw_text(surface, t1, (w // 2, center_panel.top + 22),
                       _fit_font_size(t1, inner_w, 21, 16), (255, 215, 110), bold=True, anchor="center")
             draw_text(surface, t2, (w // 2, center_panel.top + 59),
                       _fit_font_size(t2, inner_w, 18, 14), (150, 235, 255), bold=True, anchor="center")
+        elif getattr(waves, "is_final_wave", False):
+            title = f"Волна {waves.wave}/{TOTAL_WAVES}  •  ФИНАЛЬНЫЙ БОСС"
+            tsize = _fit_font_size(title, inner_w, 21, 15)
+            draw_text(surface, title, (w // 2, center_panel.top + 18), tsize, (255, 190, 195),
+                      bold=True, anchor="midtop")
+            draw_text(surface, "Победите линкор, чтобы открыть планету!",
+                      (w // 2, center_panel.top + 59), 14, (235, 185, 200), bold=True, anchor="center")
         else:
-            title = f"Волна {waves.wave}  •  астероидов: {waves.total}"
+            title = f"Волна {waves.wave}/{TOTAL_WAVES}  •  камней: {waves.total}"
             tsize = _fit_font_size(title, inner_w, 21, 15)
             draw_text(surface, title, (w // 2, center_panel.top + 18), tsize, (205, 234, 255),
                       bold=True, anchor="midtop")

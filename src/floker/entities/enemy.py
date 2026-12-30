@@ -25,6 +25,7 @@ from ..constants import (
     HEIGHT,
 )
 from ..sprites import get_enemy_bolt_sprite, get_enemy_light_sprite, make_glow_texture
+from ..textures import blit_anim_frame, blit_surface_pivot, get_scaled_texture, get_texture
 from .asteroid import Asteroid
 from .player import Player
 
@@ -349,32 +350,35 @@ class EnemyFighter:
         fwd = (math.cos(self.angle), math.sin(self.angle))
         side = (-math.sin(self.angle), math.cos(self.angle))
 
-        # Жёлто-оранжевое реактивное пламя из референса — динамическое и смотрит строго из сопла назад
-        flicker = 0.88 + 0.2 * math.sin(self.age_s * 43.0) + 0.08 * math.sin(self.age_s * 71.0)
-        plume_len = (29.0 if self.state == "entry" else 18.0) * flicker
+        # Жёлто-оранжевое реактивное пламя из спрайт-листа (носовая часть вверх, сопло в pivot)
+        deg = -math.degrees(self.angle) - 90
         ex, ey = self._local_to_world(0.0, 35.0)
-        tip = (ex - fwd[0] * plume_len, ey - fwd[1] * plume_len)
-        inner_tip = (ex - fwd[0] * plume_len * 0.58, ey - fwd[1] * plume_len * 0.58)
-        left = (ex + side[0] * 6.0, ey + side[1] * 6.0)
-        right = (ex - side[0] * 6.0, ey - side[1] * 6.0)
-        pygame.draw.polygon(surface, (240, 110, 20), [tip, left, right])
-        mid_l = (ex + side[0] * 4.0, ey + side[1] * 4.0)
-        mid_r = (ex - side[0] * 4.0, ey - side[1] * 4.0)
-        mid_tip = (ex - fwd[0] * plume_len * 0.82, ey - fwd[1] * plume_len * 0.82)
-        pygame.draw.polygon(surface, (255, 210, 50), [mid_tip, mid_l, mid_r])
-        pygame.draw.polygon(surface, (255, 248, 195), [(inner_tip), (ex + side[0] * 2.2, ey + side[1] * 2.2), (ex - side[0] * 2.2, ey - side[1] * 2.2)])
-        glow = pygame.transform.smoothscale(_ENGINE_GLOW, (44, 44))
-        surface.blit(glow, glow.get_rect(center=(round(ex), round(ey))), special_flags=pygame.BLEND_RGB_ADD)
+        plume_scale = 1.18 if self.state == "entry" else 0.85
+        if not blit_anim_frame(surface, "enemy_thruster", self.age_s * 28.0, (ex, ey),
+                               rot_deg=deg, use_pivot=True, scale=plume_scale):
+            flicker = 0.88 + 0.2 * math.sin(self.age_s * 43.0) + 0.08 * math.sin(self.age_s * 71.0)
+            plume_len = (29.0 if self.state == "entry" else 18.0) * flicker
+            tip = (ex - fwd[0] * plume_len, ey - fwd[1] * plume_len)
+            inner_tip = (ex - fwd[0] * plume_len * 0.58, ey - fwd[1] * plume_len * 0.58)
+            left = (ex + side[0] * 6.0, ey + side[1] * 6.0)
+            right = (ex - side[0] * 6.0, ey - side[1] * 6.0)
+            pygame.draw.polygon(surface, (240, 110, 20), [tip, left, right])
+            mid_l = (ex + side[0] * 4.0, ey + side[1] * 4.0)
+            mid_r = (ex - side[0] * 4.0, ey - side[1] * 4.0)
+            mid_tip = (ex - fwd[0] * plume_len * 0.82, ey - fwd[1] * plume_len * 0.82)
+            pygame.draw.polygon(surface, (255, 210, 50), [mid_tip, mid_l, mid_r])
+            pygame.draw.polygon(surface, (255, 248, 195), [(inner_tip), (ex + side[0] * 2.2, ey + side[1] * 2.2), (ex - side[0] * 2.2, ey - side[1] * 2.2)])
+            glow = get_scaled_texture("glows/enemy_engine_glow.png", 44, 44, alpha=False) or pygame.transform.smoothscale(_ENGINE_GLOW, (44, 44))
+            surface.blit(glow, glow.get_rect(center=(round(ex), round(ey))), special_flags=pygame.BLEND_RGB_ADD)
 
         # Маленькие холодные сопла бокового маневрового двигателя при интенсивном стрейфе
         if self.state == "combat" and abs(self.vx) > 115.0:
             puff_side = -1.0 if self.vx > 0 else 1.0
-            for sy in (8.0, 18.0):
+            for idx_p, sy in enumerate((8.0, 18.0)):
                 bx, by = self._local_to_world(puff_side * 22.0, sy)
-                pygame.draw.circle(surface, (120, 220, 255), (round(bx), round(by)), 2)
+                if not blit_anim_frame(surface, "maneuver_puff", int(now // 45) + idx_p, (bx, by)):
+                    pygame.draw.circle(surface, (120, 220, 255), (round(bx), round(by)), 2)
 
-        # Поворот корпуса носом в сторону self.angle (спрайт изначально смотрит вверх)
-        deg = -math.degrees(self.angle) - 90
         if self._rotated_sprite is None or self._cached_deg is None or abs(deg - self._cached_deg) > 0.7:
             self._rotated_sprite = pygame.transform.rotozoom(get_enemy_light_sprite(), deg, 1.0)
             self._cached_deg = deg
@@ -386,27 +390,41 @@ class EnemyFighter:
 
         # Накопление заряда на орудиях и короткий телеграф прицеливания перед залпом
         if self.charging:
+            charge_frame = self.charge_ratio * 7.99
             for lx in (-16.0, 16.0):
                 gx, gy = self._local_to_world(lx, -10.0)
-                r = round(18 + self.charge_ratio * 14)
-                gs = pygame.transform.smoothscale(_GUN_GLOW, (r * 2, r * 2))
-                surface.blit(gs, gs.get_rect(center=(round(gx), round(gy))), special_flags=pygame.BLEND_RGB_ADD)
-                pygame.draw.circle(surface, (255, 95, 120), (round(gx), round(gy)), max(2, round(2 + self.charge_ratio * 3)))
-            tele_col = (round(60 + 150 * self.charge_ratio), round(20 + 25 * self.charge_ratio), 48)
+                if not blit_anim_frame(surface, "enemy_charge", charge_frame, (gx, gy), additive=True):
+                    r = round(18 + self.charge_ratio * 14)
+                    gs = pygame.transform.smoothscale(_GUN_GLOW, (r * 2, r * 2))
+                    surface.blit(gs, gs.get_rect(center=(round(gx), round(gy))), special_flags=pygame.BLEND_RGB_ADD)
+                    pygame.draw.circle(surface, (255, 95, 120), (round(gx), round(gy)), max(2, round(2 + self.charge_ratio * 3)))
             aim_dir = (math.cos(self.aim_angle), math.sin(self.aim_angle))
             mx, my = self._local_to_world(0.0, -12.0)
-            for step in range(2, 8):
-                d0 = step * 22.0
-                d1 = d0 + 10.0
-                p0 = (mx + aim_dir[0] * d0, my + aim_dir[1] * d0)
-                p1 = (mx + aim_dir[0] * d1, my + aim_dir[1] * d1)
-                pygame.draw.line(surface, tele_col, p0, p1, 1)
+            tele_tex = get_texture("projectiles/telegraph_beam.png", alpha=False)
+            if tele_tex is not None:
+                start_p = (mx + aim_dir[0] * 26.0, my + aim_dir[1] * 26.0)
+                blit_surface_pivot(
+                    surface, tele_tex, (0.0, tele_tex.get_height() / 2.0), start_p,
+                    rot_deg=-math.degrees(self.aim_angle), additive=True,
+                    alpha=round(255 * (0.4 + 0.6 * self.charge_ratio)),
+                )
+            else:
+                tele_col = (round(60 + 150 * self.charge_ratio), round(20 + 25 * self.charge_ratio), 48)
+                for step in range(2, 8):
+                    d0 = step * 22.0
+                    d1 = d0 + 10.0
+                    p0 = (mx + aim_dir[0] * d0, my + aim_dir[1] * d0)
+                    p1 = (mx + aim_dir[0] * d1, my + aim_dir[1] * d1)
+                    pygame.draw.line(surface, tele_col, p0, p1, 1)
 
         if now < self.muzzle_flash_until:
+            flash_progress = max(0.0, min(0.999, 1.0 - (self.muzzle_flash_until - now) / 65.0))
             for lx in (-16.0, 16.0):
                 mx, my = self._local_to_world(lx, -10.0)
-                pygame.draw.circle(surface, (255, 210, 220), (round(mx), round(my)), 5)
-                pygame.draw.circle(surface, (255, 75, 110), (round(mx), round(my)), 8, width=2)
+                if not blit_anim_frame(surface, "muzzle_enemy", flash_progress * 6, (mx, my),
+                                       rot_deg=deg, use_pivot=True):
+                    pygame.draw.circle(surface, (255, 210, 220), (round(mx), round(my)), 5)
+                    pygame.draw.circle(surface, (255, 75, 110), (round(mx), round(my)), 8, width=2)
 
         # Маленький индикатор прочности появляется только у повреждённого истребителя
         if 0 < self.hp < self.max_hp:

@@ -4,6 +4,8 @@ import math
 
 import pygame
 
+from ..textures import get_scaled_texture
+
 _SS = 4  # суперсемплинг геометрии иконок для ровных кромок без лесенок
 _icon_cache: dict[tuple[str, int], pygame.Surface] = {}
 
@@ -36,6 +38,22 @@ def _build_icon(key: str, size: int) -> pygame.Surface:
         pygame.draw.circle(surf, col, p(cx, cy), max(1, round(r * _SS)), width=max(1, round(width * _SS)) if width else 0)
 
     dark = (18, 25, 38)
+
+    if key in ("damage", "repair", "rocket", "squad"):
+        from .icon_art import IconCanvas, draw_damage_icon, draw_repair_icon, draw_rocket_icon, draw_squad_icon
+        ic = IconCanvas()
+        if key == "damage":
+            draw_damage_icon(ic)
+        elif key == "repair":
+            draw_repair_icon(ic)
+        elif key == "rocket":
+            draw_rocket_icon(ic)
+        else:
+            draw_squad_icon(ic)
+        return pygame.transform.smoothscale(ic.surf, (size, size))
+    if key.startswith("st_"):
+        from .icon_art import draw_station_skill_icon
+        return draw_station_skill_icon(key, size)
 
     if key == "base_hp":
         outer = [(24, 4), (41, 10), (38.5, 27), (24, 43), (9.5, 27), (7, 10)]
@@ -214,7 +232,7 @@ def draw_item_icon(surface: pygame.Surface, key: str, center: tuple[int, int], s
     cache_key = (key, size)
     icon = _icon_cache.get(cache_key)
     if icon is None:
-        icon = _build_icon(key, size)
+        icon = get_scaled_texture(f"icons/{key}.png", size, size) or _build_icon(key, size)
         if len(_icon_cache) > 400:
             _icon_cache.clear()
         _icon_cache[cache_key] = icon
@@ -224,6 +242,11 @@ def draw_item_icon(surface: pygame.Surface, key: str, center: tuple[int, int], s
 def draw_coin(surface: pygame.Surface, center: tuple[int, int], r: int = 12) -> None:
     """Объёмная золотая монета кредитов с внутренним бортом."""
     cx, cy = round(center[0]), round(center[1])
+    side = max(8, round((r + 1) * 64 / 25))
+    coin_tex = get_scaled_texture("icons/coin.png", side, side)
+    if coin_tex is not None:
+        surface.blit(coin_tex, coin_tex.get_rect(center=(cx, cy + 1)))
+        return
     pygame.draw.circle(surface, (92, 58, 12), (cx, cy + 1), r + 1)
     pygame.draw.circle(surface, (238, 174, 40), (cx, cy), r)
     pygame.draw.circle(surface, (255, 222, 95), (cx - 1, cy - 1), max(2, r - 2))

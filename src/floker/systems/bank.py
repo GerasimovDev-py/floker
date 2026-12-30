@@ -5,7 +5,10 @@ import os
 import tempfile
 from pathlib import Path
 
-from ..constants import DIFFICULTIES, HEIGHT, RESOLUTIONS, WIDTH
+import pygame
+
+from ..constants import DIFFICULTIES, HEIGHT, MAX_STATION_UPGRADE_LEVEL, RESOLUTIONS, TOTAL_LEVELS, WIDTH
+from .progression import STATION_UPGRADES, is_station_upgrade_unlocked, station_upgrade_cost, xp_to_next
 
 
 class BankStorage:
@@ -47,6 +50,58 @@ class BankStorage:
         raw_settings = data.get("settings")
         raw_settings = raw_settings if isinstance(raw_settings, dict) else {}
         data["settings"] = self._clean_settings(raw_settings)
+
+        # Открытые планеты (1-я открыта всегда, остальные открываются за прохождение предыдущих)
+        unlocked: set[int] = {1}
+        raw_unlocked = data.get("unlocked_levels", [1])
+        if isinstance(raw_unlocked, (list, tuple, set)):
+            for item in raw_unlocked:
+                try:
+                    lv = int(item)
+                except (ValueError, TypeError):
+                    continue
+                if 1 <= lv <= TOTAL_LEVELS:
+                    unlocked.add(lv)
+        data["unlocked_levels"] = sorted(unlocked)
+
+        # Пройденные планеты (для метки «Пройдено» без пульсации)
+        completed: set[int] = set()
+        raw_completed = data.get("completed_levels", [])
+        if isinstance(raw_completed, (list, tuple, set)):
+            for item in raw_completed:
+                try:
+                    lv = int(item)
+                except (ValueError, TypeError):
+                    continue
+                if 1 <= lv <= TOTAL_LEVELS:
+                    completed.add(lv)
+        data["completed_levels"] = sorted(completed)
+
+        # Уровень и опыт игрока (мета-прогрессия)
+        try:
+            pl_level = max(1, int(data.get("player_level", 1)))
+        except (ValueError, TypeError):
+            pl_level = 1
+        try:
+            xp_val = max(0, int(data.get("xp", 0)))
+        except (ValueError, TypeError):
+            xp_val = 0
+        data["player_level"] = pl_level
+        data["xp"] = xp_val
+
+        # Уровни улучшений Космической станции
+        raw_stats = data.get("stat_levels", {})
+        raw_stats = raw_stats if isinstance(raw_stats, dict) else {}
+        cleaned_stats: dict[str, int] = {}
+        for key in STATION_UPGRADES:
+            try:
+                sl = int(raw_stats.get(key, 0))
+            except (ValueError, TypeError):
+                sl = 0
+            cleaned_stats[key] = max(0, min(MAX_STATION_UPGRADE_LEVEL, sl))
+        data["stat_levels"] = cleaned_stats
+
+        self._xp_last_save_ms = 0
         self._data = data
         return self.bank
 
@@ -83,6 +138,110 @@ class BankStorage:
         self._data["difficulty"] = difficulty
         self.save()
         return True
+
+    def get_unlocked_levels(self) -> set[int]:
+        """Возвращает множество номеров открытых уровней-планет."""
+        raw = self._data.get("unlocked_levels", [1])
+        return {int(v) for v in raw if isinstance(v, int) and 1 <= v <= TOTAL_LEVELS} or {1}
+
+    def unlock_level(self, level: int) -> bool:
+        """Открывает уровень и сохраняет профиль на диск. Возвращает False при неверном номере."""
+        try:
+            lv = int(level)
+        except (ValueError, TypeError):
+            return False
+        if not (1 <= lv <= TOTAL_LEVELS):
+            return False
+        levels = self.get_unlocked_levels()
+        levels.add(lv)
+        self._data["unlocked_levels"] = sorted(levels)
+        self.save()
+        return True
+
+    def get_completed_levels(self) -> set[int]:
+        raw = self._data.get("completed_levels", [])
+        return {int(v) for v in raw if isinstance(v, int) and 1 <= v <= TOTAL_LEVELS}
+
+    def mark_level_completed(self, level: int) -> bool:
+        try:
+            lv = int(level)
+        except (ValueError, TypeError):
+            return False
+        if not (1 <= lv <= TOTAL_LEVELS):
+            return False
+        levels = self.get_completed_levels()
+        levels.add(lv)
+        self._data["completed_levels"] = sorted(levels)
+        self.save()
+        return True
+
+    # ---------- Уровень игрока и опыт ----------
+
+    def get_player_level(self) -> int:
+        return max(1, int(self._data.get("player_level", 1)))
+
+    def get_xp(self) -> int:
+        return max(0, int(self._data.get("xp", 0)))
+
+    def add_xp(self, amount: int) -> list[int]:
+        """Добавляет опыт; возвращает список новых достигнутых уровней (например [2] или [3, 4]).
+
+        При повышении уровня сохраняет профиль сразу; при обычном начислении сбрасывает на диск
+        не чаще одного раза в 2 секунды, чтобы не нагружать файловую систему на каждом астероиде.
+        """
+        try:
+            amount = int(amount)
+        except (ValueError, TypeError):
+            return []
+        if amount <= 0:
+            return []
+        level = self.get_player_level()
+        xp = self.get_xp() + amount
+        gained: list[int] = []
+        while xp >= xp_to_next(level):
+            xp -= xp_to_next(level)
+            level += 1
+            gained.append(level)
+        self._data["player_level"] = level
+        self._data["xp"] = xp
+
+        now_ms = pygame.time.get_ticks() if pygame.get_init() else 0
+        if gained or now_ms - getattr(self, "_xp_last_save_ms", 0) >= 2000:
+            self._xp_last_save_ms = now_ms
+            self.save()
+        return gained
+
+    # ---------- Улучшения Космической станции ----------
+
+    def get_stat_levels(self) -> dict[str, int]:
+        raw = self._data.get("stat_levels", {})
+        return {key: int(raw.get(key, 0)) for key in STATION_UPGRADES}
+
+    def get_stat_level(self, stat_id: str) -> int:
+        return int(self.get_stat_levels().get(stat_id, 0))
+
+    def buy_station_upgrade(self, stat_id: str) -> tuple[str, int]:
+        """Покупает уровень улучшения станции. Возвращает (статус, цена).
+
+        Статусы: "ok", "unknown", "locked" (низкий уровень игрока), "max", "poor" (мало кредитов).
+        """
+        if stat_id not in STATION_UPGRADES:
+            return "unknown", 0
+        stat_lvl = self.get_stat_level(stat_id)
+        player_lvl = self.get_player_level()
+        cost = station_upgrade_cost(stat_id, stat_lvl, player_lvl)
+        if not is_station_upgrade_unlocked(stat_id, player_lvl):
+            return "locked", cost
+        if stat_lvl >= MAX_STATION_UPGRADE_LEVEL:
+            return "max", cost
+        if self.bank < cost:
+            return "poor", cost
+        self.bank -= cost
+        stats = self.get_stat_levels()
+        stats[stat_id] = stat_lvl + 1
+        self._data["stat_levels"] = stats
+        self.save()
+        return "ok", cost
 
     def get_settings(self) -> dict[str, int]:
         return self._clean_settings(self._data.get("settings", {}))

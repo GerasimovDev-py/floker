@@ -8,6 +8,7 @@ from ..constants import (
     DIFFICULTY_ORDER,
     HEIGHT,
     RESOLUTIONS,
+    TOTAL_WAVES,
     WIDTH,
 )
 from .fonts import draw_text
@@ -36,6 +37,9 @@ class Menu:
         self.difficulty = DEFAULT_DIFFICULTY
         self.selected = 0
         self.final_score = 0
+        self.completed_level = 1
+        self.next_level: int | None = 2
+        self.next_planet_name = ""
 
         self.resolution_index = RESOLUTIONS.index((WIDTH, HEIGHT)) if (WIDTH, HEIGHT) in RESOLUTIONS else 0
         self.sfx_volume = 70
@@ -55,6 +59,8 @@ class Menu:
             start_y = max(150, int(h * 0.25))
         if self.screen == "game_over":
             start_y = title_y + 178
+        elif self.screen == "level_complete":
+            start_y = title_y + 182
         return w, h, title_y, start_y
 
     def _item_rects(self) -> list[pygame.Rect]:
@@ -93,6 +99,20 @@ class Menu:
         self.final_score = score
         self.selected = 0
 
+    def open_level_complete(
+        self,
+        level: int,
+        score: int,
+        next_level: int | None,
+        next_planet_name: str = "",
+    ) -> None:
+        self.screen = "level_complete"
+        self.completed_level = level
+        self.final_score = score
+        self.next_level = next_level
+        self.next_planet_name = next_planet_name
+        self.selected = 0
+
     def open_settings(self, return_to: str) -> None:
         self.return_screen = return_to
         self.screen = "settings"
@@ -121,6 +141,13 @@ class Menu:
             return [
                 ("resume", "Продолжить"),
                 ("settings", "Настройки"),
+                ("main_menu", "Главное меню"),
+                ("quit", "Выход"),
+            ]
+        if self.screen == "level_complete":
+            return [
+                ("to_galaxy_map", "На карту галактики"),
+                ("restart", "Пройти ещё раз"),
                 ("main_menu", "Главное меню"),
                 ("quit", "Выход"),
             ]
@@ -249,7 +276,7 @@ class Menu:
             self._draw_difficulty(surface, title_y)
             return
 
-        if self.screen in ("pause", "game_over"):
+        if self.screen in ("pause", "game_over", "level_complete"):
             self._overlay.fill((4, 8, 20, 198))
             surface.blit(self._overlay, (0, 0))
 
@@ -267,7 +294,17 @@ class Menu:
         halo = pygame.transform.smoothscale(make_glow_texture(140, (35, 105, 255)), (560, 240))
         surface.blit(halo, halo.get_rect(center=(w // 2, title_y + 40)), special_flags=pygame.BLEND_RGB_ADD)
 
-        if self.screen == "game_over":
+        if self.screen == "level_complete":
+            draw_text(surface, "УРОВЕНЬ ПРОЙДЕН", (w // 2, title_y), 50, family="title", bold=True,
+                      gradient=((225, 255, 235), (65, 225, 145)), glow=(40, 170, 100), spacing=2, anchor="midtop")
+            draw_text(surface, f"Уровень {self.completed_level}: все {TOTAL_WAVES} волн пройдены!", (w // 2, title_y + 76),
+                      23, (215, 240, 255), bold=True, shadow=True, anchor="midtop")
+            if self.next_level is not None:
+                msg = f"Открыта новая планета: Уровень {self.next_level} — «{self.next_planet_name}»!"
+            else:
+                msg = "Все 10 планет открыты — кампания галактики завершена!"
+            draw_text(surface, msg, (w // 2, title_y + 114), 20, (120, 245, 165), bold=True, shadow=True, anchor="midtop")
+        elif self.screen == "game_over":
             draw_text(surface, "ИГРА ОКОНЧЕНА", (w // 2, title_y), 50, family="title", bold=True,
                       gradient=((255, 225, 190), (255, 115, 65)), glow=(210, 80, 40), spacing=2, anchor="midtop")
             draw_text(surface, f"Добыто за забег: {self.final_score} кред.", (w // 2, title_y + 80),
@@ -289,7 +326,7 @@ class Menu:
         mouse_pos = pygame.mouse.get_pos()
         for i, ((action, label), rect) in enumerate(zip(self._items(), rects)):
             is_hover = i == self.selected or rect.collidepoint(mouse_pos)
-            accent = (95, 185, 255) if action in ("start", "resume", "restart") else (85, 130, 205)
+            accent = (95, 185, 255) if action in ("start", "resume", "restart", "to_galaxy_map") else (85, 130, 205)
             if action == "quit":
                 accent = (215, 95, 95)
             draw_button(surface, rect, label, accent=accent, hover=is_hover, size=22)
@@ -312,7 +349,7 @@ class Menu:
         )
         if self.screen == "main":
             draw_keycap_hint(
-                surface, [("WASD", "движение"), ("ЛКМ", "огонь"), ("Esc", "пауза")], w // 2, foot_y + 38, size=15,
+                surface, [("WASD", "движение"), ("Shift", "рывок"), ("ЛКМ", "огонь"), ("Esc", "пауза")], w // 2, foot_y + 38, size=15,
             )
 
     def _draw_difficulty_badge_icon(self, surface: pygame.Surface, key: str, center: tuple[int, int], color: tuple) -> None:

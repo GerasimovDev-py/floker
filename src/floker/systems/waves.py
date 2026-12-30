@@ -1,6 +1,9 @@
 """Волновая система: строго фиксированное число астероидов на волну и отдых перед следующей."""
 
 from ..constants import (
+    ASTEROID_MAX_SPEED_FROM_7,
+    ASTEROID_SPEED_FROM_WAVE_7,
+    ASTEROID_SPEED_STEP_FROM_7,
     ENEMY_FIRST_SPAWN_DELAY_MS,
     ENEMY_FIRST_WAVE,
     ENEMY_SPAWN_INTERVAL_MS,
@@ -17,6 +20,7 @@ from ..constants import (
     WAVE_MISS_ALLOWANCE,
     WAVE_REST_MS,
     WAVE_SPEED_STEP,
+    TOTAL_WAVES,
 )
 from ..entities.asteroid import Asteroid
 from .spawner import spawn_asteroid
@@ -44,6 +48,8 @@ class WaveManager:
         self.frigate_total = 0
         self.frigates_spawned = 0
         self.next_frigate_spawn_at = 0
+        self.boss_total = 0
+        self.boss_spawned = False
         self.in_break = False
         self.break_ends_at = 0
         self.next_spawn_at = 0
@@ -55,7 +61,10 @@ class WaveManager:
 
     @property
     def speed_multiplier(self) -> float:
-        """Плавное ускорение астероидов с каждой новой волной (с верхним пределом)."""
+        """Скорость астероидов: до 7-й волны плавная, с 7-й волны резкий скачок «в разы быстрее»."""
+        if self.wave >= 7:
+            boosted = ASTEROID_SPEED_FROM_WAVE_7 + ASTEROID_SPEED_STEP_FROM_7 * (self.wave - 7)
+            return min(ASTEROID_MAX_SPEED_FROM_7, boosted)
         return min(MAX_WAVE_SPEED_MULT, 1.0 + WAVE_SPEED_STEP * (self.wave - 1))
 
     def spawn_interval_for(self, base_interval_ms: float) -> int:
@@ -65,21 +74,31 @@ class WaveManager:
 
     @staticmethod
     def enemy_quota(level: int, wave: int) -> int:
-        """Число истребителей в волне: с 4-й волны 2, далее +1 каждую волну (до 12)."""
-        if level != 1 or wave < ENEMY_FIRST_WAVE:
+        """Истребители в волне: со 2-й волны (2 шт.), далее +1 каждую волну (3, 4, ..., 15 на 15-й)."""
+        if wave < ENEMY_FIRST_WAVE:
             return 0
-        return min(12, wave - 2)
+        return wave
 
     @staticmethod
     def frigate_quota(level: int, wave: int) -> int:
-        """Число фрегатов: на 1-м уровне с 10-й волны по 1, с 12-й по 2, с 15-й по 3."""
-        if level != 1 or wave < FRIGATE_FIRST_WAVE:
+        """Фрегаты в волне: с 7-й волны — 1, далее +1 каждые две волны (7–8: 1, 9–10: 2 ... 15: 5).
+
+        Вместе с ростом истребителей (+1 каждую волну) общее число вражеских кораблей в волне
+        строго увеличивается на каждой волне: 2, 3, 4, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18, 20.
+        """
+        if wave < FRIGATE_FIRST_WAVE:
             return 0
-        if wave < 12:
-            return 1
-        if wave < 15:
-            return 2
-        return 3
+        return 1 + (wave - FRIGATE_FIRST_WAVE) // 2
+
+    @staticmethod
+    def ships_quota(level: int, wave: int) -> int:
+        """Общее число вражеских кораблей (истребители + фрегаты) в заданной волне."""
+        return WaveManager.enemy_quota(level, wave) + WaveManager.frigate_quota(level, wave)
+
+    @property
+    def is_final_wave(self) -> bool:
+        """Является ли текущая волна последней (15-й) волной уровня."""
+        return self.wave >= TOTAL_WAVES
 
     def reset(self, now: int, level: int | None = None) -> None:
         if level is not None:
@@ -97,6 +116,14 @@ class WaveManager:
         self.enemies_spawned = 0
         self.frigate_total = self.frigate_quota(self.level, self.wave)
         self.frigates_spawned = 0
+        self.boss_total = 1 if self.is_final_wave else 0
+        self.boss_spawned = False
+        if self.boss_total:
+            # Волна босса: никаких других противников и даже астероидов — только линкор
+            self.total = 0
+            self.goal = 0
+            self.enemy_total = 0
+            self.frigate_total = 0
 
     def _start_wave(self, now: int) -> None:
         self._prepare_counters()
@@ -119,7 +146,9 @@ class WaveManager:
         return min(self.total, self.killed + self.missed)
 
     def start_rest(self, now: int) -> None:
-        """Вызывается при выходе из магазина: запускает передышку перед новой волной."""
+        """Вызывается при выходе из магазина: запускает передышку перед новой волной (не выше 15-й)."""
+        if self.wave >= TOTAL_WAVES:
+            return
         self.wave += 1
         self._prepare_counters()
         self.in_break = True
@@ -141,8 +170,8 @@ class WaveManager:
             self.next_frigate_spawn_at += delta_ms
 
     def max_active_fighters(self) -> int:
-        """Лимит одновременно маневрирующих в небе истребителей (растёт с волной)."""
-        return min(6, 3 + max(0, self.wave - ENEMY_FIRST_WAVE) // 3)
+        """Лимит одновременно маневрирующих в небе истребителей (плавно растёт с волной до 8)."""
+        return min(8, 3 + max(0, self.wave - ENEMY_FIRST_WAVE) // 2)
 
     def fighter_group_size(self) -> int:
         """Истребители влетают звеньями, чтобы на поле видны были именно группы врагов."""
@@ -160,12 +189,12 @@ class WaveManager:
         if count <= 0:
             return 0
         self.enemies_spawned += count
-        base_interval = round(6500 * (0.94 ** max(0, self.wave - ENEMY_FIRST_WAVE)))
-        self.next_enemy_spawn_at = now + max(2800, base_interval)
+        base_interval = round(3400 * (0.92 ** max(0, self.wave - ENEMY_FIRST_WAVE)))
+        self.next_enemy_spawn_at = now + max(1350, base_interval)
         return count
 
     def max_active_frigates(self) -> int:
-        return 1 if self.wave < 12 else (2 if self.wave < 15 else 3)
+        return 1 if self.wave < 9 else (2 if self.wave < 13 else 3)
 
     def should_spawn_enemy(self, now: int, active_fighters: int = 0) -> bool:
         """Проверяет расписание захода истребителей с учётом лимита одновременно активных врагов."""
@@ -183,7 +212,7 @@ class WaveManager:
         return True
 
     def should_spawn_frigate(self, now: int, active_frigates: int = 0) -> bool:
-        """Расписание выхода тяжёлых фрегатов (начиная с 10-й волны)."""
+        """Расписание выхода тяжёлых фрегатов (начиная с 7-й волны)."""
         if (
             self.in_break
             or self.frigates_spawned >= self.frigate_total
@@ -192,12 +221,15 @@ class WaveManager:
         ):
             return False
         self.frigates_spawned += 1
-        self.next_frigate_spawn_at = now + max(9000, FRIGATE_SPAWN_INTERVAL_MS - (self.wave - FRIGATE_FIRST_WAVE) * 300)
+        self.next_frigate_spawn_at = now + max(3600, FRIGATE_SPAWN_INTERVAL_MS - (self.wave - FRIGATE_FIRST_WAVE) * 320)
         return True
 
     def enemies_left(self, active_enemies: int) -> int:
         """Сколько истребителей текущей волны ещё осталось (на поле + ещё не влетевшие)."""
         return max(0, self.enemy_total - self.enemies_spawned) + max(0, active_enemies)
+
+    def mark_boss_spawned(self) -> None:
+        self.boss_spawned = True
 
     def frigates_left(self, active_frigates: int) -> int:
         return max(0, self.frigate_total - self.frigates_spawned) + max(0, active_frigates)
@@ -210,6 +242,7 @@ class WaveManager:
         spawn_interval_ms: float,
         active_enemies: int = 0,
         active_missiles: int = 0,
+        boss_alive: bool = False,
     ) -> bool:
         """Обновляет волну. Возвращает True в кадр полного завершения волны."""
         if self.in_break:
@@ -217,11 +250,18 @@ class WaveManager:
                 self._start_wave(now)
             return False
 
-        if self.spawned < self.total and now >= self.next_spawn_at:
+        if not self.is_final_wave and self.spawned < self.total and now >= self.next_spawn_at:
             spawn_asteroid(asteroids, speed * self.speed_multiplier)
             self.spawned += 1
             interval = self.spawn_interval_for(spawn_interval_ms)
             self.next_spawn_at = now + interval
+
+        # Финальная волна с боссом завершается только после появления и гибели линкора (и без других врагов)
+        if self.is_final_wave:
+            return bool(
+                self.boss_spawned and not boss_alive
+                and active_enemies == 0 and not asteroids and active_missiles == 0
+            )
 
         # Полное завершение волны: выпущены все астероиды и истребители, поле очищено от обоих типов врагов.
         # in_break включается в start_rest() после выхода из магазина, когда wave уже увеличен.

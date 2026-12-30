@@ -5,6 +5,7 @@ import random
 import pygame
 
 from ..sprites import make_glow_texture
+from ..textures import get_scaled_texture, get_texture
 
 
 class SpaceBackground:
@@ -35,10 +36,15 @@ class SpaceBackground:
         glow_violet = make_glow_texture(220, (95, 30, 150))
         glow_teal = make_glow_texture(200, (20, 95, 110))
         nb_w, nb_h = max(360, w // 2), max(300, int(h * 0.62))
+        nb_vw, nb_vh = int(nb_w * 0.9), int(nb_h * 0.95)
+        nb_tw, nb_th = int(nb_w * 0.8), int(nb_h * 0.8)
+        s_blue = get_scaled_texture("glows/nebula_blue.png", nb_w, nb_h, alpha=False)
+        s_vio = get_scaled_texture("glows/nebula_violet.png", nb_vw, nb_vh, alpha=False)
+        s_teal = get_scaled_texture("glows/nebula_teal.png", nb_tw, nb_th, alpha=False)
         self._nebulas = [
-            (pygame.transform.smoothscale(glow_blue, (nb_w, nb_h)), 0.08, 0.22),
-            (pygame.transform.smoothscale(glow_violet, (int(nb_w * 0.9), int(nb_h * 0.95))), 0.62, 0.16),
-            (pygame.transform.smoothscale(glow_teal, (int(nb_w * 0.8), int(nb_h * 0.8))), 0.36, 0.58),
+            (s_blue or pygame.transform.smoothscale(glow_blue, (nb_w, nb_h)), 0.08, 0.22),
+            (s_vio or pygame.transform.smoothscale(glow_violet, (nb_vw, nb_vh)), 0.62, 0.16),
+            (s_teal or pygame.transform.smoothscale(glow_teal, (nb_tw, nb_th)), 0.36, 0.58),
         ]
 
         # Виньетка по краям экрана (затемнение углов для глубины)
@@ -81,6 +87,9 @@ class SpaceBackground:
                 r = s["r"]
                 if r == 1:
                     pygame.draw.circle(surface, s["col"], (px, py), 1)
+                elif get_texture("ui/star.png") is not None:
+                    star = get_texture("ui/star.png")
+                    surface.blit(star, star.get_rect(center=(px, py)))
                 else:
                     pygame.draw.circle(surface, (55, 70, 120), (px, py), r + 3)
                     pygame.draw.circle(surface, s["col"], (px, py), r)

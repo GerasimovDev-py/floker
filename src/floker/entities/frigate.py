@@ -26,6 +26,7 @@ from ..sprites import (
     get_frigate_turret_sprite,
     make_glow_texture,
 )
+from ..textures import blit_anim_frame
 from .asteroid import Asteroid
 from .enemy import EnemyBullet
 from .missile import BaseMissile
@@ -61,7 +62,7 @@ def _intercept_time(rx: float, ry: float, vx: float, vy: float, speed: float) ->
 
 
 class EnemyFrigate:
-    """Тяжёлый фрегат (с 10-й волны): энергощит, 2 следящие турели и ракетные шахты по базе."""
+    """Тяжёлый фрегат (с 10-й волны): усиленный энергощит, 2 следящие турели и ракетные шахты по базе."""
 
     is_frigate = True
     HITBOX_SIZE = (90, 74)
@@ -166,7 +167,8 @@ class EnemyFrigate:
         self.missile_bay_flash_until = now + 420
 
     def _check_missile_phase(self, now: int) -> None:
-        if not self.missile_phase and self.hp <= self.max_hp * 0.5:
+        # Ракеты начинают летать сразу, как только у фрегата пропадает энергощит (а не по 50% корпуса)
+        if not self.missile_phase and self.shield <= 0.0:
             self.missile_phase = True
             # Аварийный пуск срабатывает мгновенно в момент перехода половины HP:
             # даже если фрегат погибнет этим же шквалом, его ракеты уже вылетели и их надо сбивать.
@@ -181,7 +183,7 @@ class EnemyFrigate:
     def take_damage(
         self, amount: int, now: int, hit_pos: tuple[float, float] | None = None
     ) -> bool:
-        """Урон сначала идёт в щит (100 HP), затем в корпус (100 HP); у половины корпуса — ракеты."""
+        """Урон сначала идёт в щит, затем в бронекорпус; как только щит падает — открывается ракетная фаза."""
         if amount <= 0 or self.hp <= 0:
             return self.hp <= 0
         hx, hy = hit_pos if hit_pos is not None else (self.x, self.y - 40)
@@ -342,7 +344,7 @@ class EnemyFrigate:
                     else:
                         self.turret_next_shot[i] = now + 60
 
-        # Во второй фазе (половина HP корпуса) запускает по паре ракет из обеих шахт в сторону базы
+        # После снятия щита фрегат регулярно запускает по паре ракет из обеих шахт в сторону базы
         self._check_missile_phase(now)
         if (
             self.missile_phase
@@ -357,31 +359,28 @@ class EnemyFrigate:
         return shots
 
     def draw(self, surface: pygame.Surface, now: int | None = None) -> None:
-        global _SHIELD_GLOW, _FIRE_GLOW
         now = pygame.time.get_ticks() if now is None else now
-        if _SHIELD_GLOW is None:
-            _SHIELD_GLOW = make_glow_texture(90, (40, 150, 255))
-        if _FIRE_GLOW is None:
-            _FIRE_GLOW = make_glow_texture(40, (255, 120, 30))
 
         fwd = (math.cos(self.angle), math.sin(self.angle))
         side = (-math.sin(self.angle), math.cos(self.angle))
+        deg = -math.degrees(self.angle) - 90
 
-        # Три реактивных сопла с ярким жёлтым пламенем как на референсе
+        # Три реактивных сопла: кадровая анимация пламени из спрайт-листа
+        thr_scale = 1.08 if self.state == "entry" else 0.78
         for lx, ly in ((-10.0, 50.0), (10.0, 50.0), (0.0, 54.0)):
             ex, ey = self._hull_point(lx, ly)
-            fl = (25.0 + 5.0 * math.sin(self.age_s * 37.0 + lx)) * (1.0 if self.state == "entry" else 0.72)
-            tip = (ex - fwd[0] * fl, ey - fwd[1] * fl)
-            pygame.draw.polygon(surface, (245, 110, 20), [
-                tip, (ex + side[0] * 6, ey + side[1] * 6), (ex - side[0] * 6, ey - side[1] * 6)
-            ])
-            mid = (ex - fwd[0] * fl * 0.6, ey - fwd[1] * fl * 0.6)
-            pygame.draw.polygon(surface, (255, 236, 130), [
-                mid, (ex + side[0] * 3.2, ey + side[1] * 3.2), (ex - side[0] * 3.2, ey - side[1] * 3.2)
-            ])
+            if not blit_anim_frame(surface, "frigate_thruster", self.age_s * 26.0 + lx * 0.5, (ex, ey),
+                                   rot_deg=deg, use_pivot=True, scale=thr_scale):
+                fl = (25.0 + 5.0 * math.sin(self.age_s * 37.0 + lx)) * (1.0 if self.state == "entry" else 0.72)
+                tip = (ex - fwd[0] * fl, ey - fwd[1] * fl)
+                pygame.draw.polygon(surface, (245, 110, 20), [
+                    tip, (ex + side[0] * 6, ey + side[1] * 6), (ex - side[0] * 6, ey - side[1] * 6)
+                ])
+                mid = (ex - fwd[0] * fl * 0.6, ey - fwd[1] * fl * 0.6)
+                pygame.draw.polygon(surface, (255, 236, 130), [
+                    mid, (ex + side[0] * 3.2, ey + side[1] * 3.2), (ex - side[0] * 3.2, ey - side[1] * 3.2)
+                ])
 
-        # Корпус фрегата
-        deg = -math.degrees(self.angle) - 90
         if self._rotated_sprite is None or self._cached_deg is None or abs(deg - self._cached_deg) > 0.7:
             self._rotated_sprite = pygame.transform.rotozoom(get_enemy_frigate_sprite(), deg, 1.0)
             self._cached_deg = deg
@@ -391,23 +390,28 @@ class EnemyFrigate:
             img.fill((135, 85, 80, 0), special_flags=pygame.BLEND_RGB_ADD)
         surface.blit(img, img.get_rect(center=(round(self.x), round(self.y))))
 
-        # Дым и огонь на повреждённом корпусе (ниже половины HP)
+        # Дым и огонь на повреждённом корпусе (ниже половины HP) — спрайт-анимации
         if 0 < self.hp <= self.max_hp * 0.5:
             fx, fy = self._hull_point(22.0, 12.0)
-            smoke_off = (now * 0.03) % 12.0
-            pygame.draw.circle(surface, (65, 60, 64), (round(fx + smoke_off * 0.3), round(fy - smoke_off)), round(7 - smoke_off * 0.2))
-            pygame.draw.circle(surface, (255, 120, 30), (round(fx + 3 * math.sin(now * 0.03)), round(fy)), 5)
-            pygame.draw.circle(surface, (255, 225, 120), (round(fx), round(fy)), 2)
+            if not blit_anim_frame(surface, "damage_fire", now // 55, (fx, fy), rot_deg=deg, use_pivot=True):
+                pygame.draw.circle(surface, (255, 120, 30), (round(fx + 3 * math.sin(now * 0.03)), round(fy)), 5)
+                pygame.draw.circle(surface, (255, 225, 120), (round(fx), round(fy)), 2)
+            smoke_frame = ((now * 0.03) % 12.0) / 12.0 * 8
+            if not blit_anim_frame(surface, "smoke_puff", smoke_frame, (fx, fy - 8)):
+                smoke_off = (now * 0.03) % 12.0
+                pygame.draw.circle(surface, (65, 60, 64), (round(fx + smoke_off * 0.3), round(fy - smoke_off)), max(2, round(7 - smoke_off * 0.2)))
 
         # Ракетные шахты: подсвечиваются оранжевым перед пуском и при активной ракетной фазе
         if self.missile_phase or now < self.missile_bay_flash_until:
             active_glow = now < self.missile_bay_flash_until
             for i, lx in enumerate((-30.0, 30.0)):
                 mx, my = self._hull_point(lx, -8.0)
-                col = (255, 175, 50) if active_glow else (200, 70, 40)
-                pygame.draw.rect(surface, col, (round(mx - 5), round(my - 3), 10, 6), border_radius=2)
-                if active_glow:
-                    pygame.draw.circle(surface, (255, 220, 130), (round(mx), round(my)), 3)
+                if not blit_anim_frame(surface, "missile_bay", now // 80 + i * 2, (mx, my),
+                                       rot_deg=deg, use_pivot=True, alpha=255 if active_glow else 125):
+                    col = (255, 175, 50) if active_glow else (200, 70, 40)
+                    pygame.draw.rect(surface, col, (round(mx - 5), round(my - 3), 10, 6), border_radius=2)
+                    if active_glow:
+                        pygame.draw.circle(surface, (255, 220, 130), (round(mx), round(my)), 3)
 
         # Две вращающиеся на стволах бортовые турели поверх корпуса
         turret_base = get_frigate_turret_sprite()
@@ -416,81 +420,60 @@ class EnemyFrigate:
             ta = self.turret_angles[i]
             trot = pygame.transform.rotozoom(turret_base, -math.degrees(ta) - 90, 1.0)
             surface.blit(trot, trot.get_rect(center=(round(mx), round(my))))
-            # Лёгкая индикация быстрой перезарядки каждого ствола
             remain = self.turret_next_shot[i] - now
             if 0 <= remain <= 70 and self.state == "combat":
                 gx, gy = mx + math.cos(ta) * 20, my + math.sin(ta) * 20
-                pygame.draw.circle(surface, (255, 90, 105), (round(gx), round(gy)), 3)
+                if not blit_anim_frame(surface, "enemy_charge", 1, (gx, gy), scale=0.35, additive=True):
+                    pygame.draw.circle(surface, (255, 90, 105), (round(gx), round(gy)), 3)
             if now < self.turret_flash_until[i]:
                 gx, gy = mx + math.cos(ta) * 22, my + math.sin(ta) * 22
-                pygame.draw.circle(surface, (255, 215, 225), (round(gx), round(gy)), 4)
+                if not blit_anim_frame(surface, "muzzle_enemy", 1, (gx, gy),
+                                       rot_deg=-math.degrees(ta) - 90, use_pivot=True, scale=0.8):
+                    pygame.draw.circle(surface, (255, 215, 225), (round(gx), round(gy)), 4)
 
         # Внешние признаки попадания по корпусу (когда щит уже снят): искры в точке удара
         if now < self.hull_hit_until:
             hx, hy = self.hull_hit_pos
             fade = (self.hull_hit_until - now) / 220.0
-            pygame.draw.circle(surface, (255, 150, 40), (round(hx), round(hy)), max(3, round(12 * fade)))
-            for k in range(7):
-                a = k * math.tau / 7.0 + now * 0.02
-                r0, r1 = 4.0, 20.0 * fade
-                pygame.draw.line(surface, (255, 230, 140), (hx + math.cos(a) * r0, hy + math.sin(a) * r0),
-                                 (hx + math.cos(a) * r1, hy + math.sin(a) * r1), 2)
+            if not blit_anim_frame(surface, "hit_spark", (1.0 - fade) * 8, (hx, hy)):
+                pygame.draw.circle(surface, (255, 150, 40), (round(hx), round(hy)), max(3, round(12 * fade)))
 
-        # Энергетический щит рисуется на маленькой локальной поверхности вокруг корабля (быстро и плавно)
+        # Энергетический щит: спрайтовые анимации вращающихся дуг, вспышки удара и разрушения
         cx, cy = round(self.x), round(self.y)
         if self.shield > 0 or now < self.shield_break_until:
-            lw, lh = int(self.SHIELD_RX * 3.3), int(self.SHIELD_RY * 3.3)
-            lcx, lcy = lw // 2, lh // 2
-            left, top = cx - lcx, cy - lcy
-            sh_surf = pygame.Surface((lw, lh), pygame.SRCALPHA)
+            ratio = self.shield / max(1.0, self.max_shield)
+            shield_drawn = False
             if self.shield > 0:
-                ratio = self.shield / max(1.0, self.max_shield)
-                base_alpha = 22 + round(14 * math.sin(now * 0.003))
-                if now < self.shield_hit_until:
-                    base_alpha += 26
-                pygame.draw.ellipse(sh_surf, (55, 175, 255, max(10, base_alpha)),
-                                    (lcx - self.SHIELD_RX, lcy - self.SHIELD_RY, self.SHIELD_RX * 2, self.SHIELD_RY * 2))
-                border_col = (95, 220, 255, 105) if ratio > 0.3 else (110, 190, 255, 85 + round(50 * math.sin(now * 0.03)))
-                pygame.draw.ellipse(sh_surf, border_col, (lcx - self.SHIELD_RX, lcy - self.SHIELD_RY, self.SHIELD_RX * 2, self.SHIELD_RY * 2), width=2)
-
                 rot_off = now * 0.00055
-                for k in range(8):
-                    a0 = rot_off + k * math.tau / 8.0
-                    pts = []
-                    for j in range(7):
-                        a = a0 + j * (0.32 / 6.0)
-                        pts.append((round(lcx + math.cos(a) * self.SHIELD_RX), round(lcy + math.sin(a) * self.SHIELD_RY)))
-                    pygame.draw.lines(sh_surf, (130, 230, 255, 70), False, pts, 1)
-
-                if now < self.shield_hit_until:
-                    p = (self.shield_hit_until - now) / 240.0
-                    hit_a = self.shield_hit_angle
-                    arc_pts = []
-                    for j in range(33):
-                        a = hit_a - 0.5 + (j / 32.0) * 1.0
-                        arc_pts.append((round(lcx + math.cos(a) * self.SHIELD_RX), round(lcy + math.sin(a) * self.SHIELD_RY)))
-                    pygame.draw.lines(sh_surf, (110, 225, 255, round(110 * p)), False, arc_pts, 8)
-                    pygame.draw.lines(sh_surf, (210, 252, 255, round(250 * p)), False, arc_pts, 3)
-                    hx, hy = self.shield_hit_pos
-                    lhx, lhy = round(hx - left), round(hy - top)
-                    for mult in (1.0, 0.55):
-                        rr = round((1.0 - p) * 42.0 * mult + 5.0)
-                        pygame.draw.circle(sh_surf, (185, 248, 255, round(220 * p * mult)), (lhx, lhy), max(3, rr), width=2)
+                frame_idx = ((rot_off % math.tau) / math.tau) * 16
+                low_hp_alpha = (175 + round(60 * math.sin(now * 0.03))) if ratio <= 0.3 else None
+                shield_drawn = blit_anim_frame(
+                    surface, "shield_spin", frame_idx, (cx, cy), alpha=low_hp_alpha
+                )
+                if shield_drawn and now < self.shield_hit_until:
+                    p = max(0.0, min(1.0, (self.shield_hit_until - now) / 240.0))
+                    if not blit_anim_frame(surface, "shield_hit", (1.0 - p) * 8, (cx, cy),
+                                           rot_deg=-math.degrees(self.shield_hit_angle) - 90):
+                        hx, hy = round(self.shield_hit_pos[0]), round(self.shield_hit_pos[1])
+                        pygame.draw.circle(surface, (185, 248, 255), (hx, hy), max(4, round(24 * p)), width=2)
+                elif not shield_drawn:
+                    lw, lh = int(self.SHIELD_RX * 3.3), int(self.SHIELD_RY * 3.3)
+                    lcx, lcy = lw // 2, lh // 2
+                    sh_surf = pygame.Surface((lw, lh), pygame.SRCALPHA)
+                    base_alpha = 22 + round(14 * math.sin(now * 0.003)) + (26 if now < self.shield_hit_until else 0)
+                    pygame.draw.ellipse(sh_surf, (55, 175, 255, max(10, base_alpha)),
+                                        (lcx - self.SHIELD_RX, lcy - self.SHIELD_RY, self.SHIELD_RX * 2, self.SHIELD_RY * 2))
+                    pygame.draw.ellipse(sh_surf, (95, 220, 255, 105),
+                                        (lcx - self.SHIELD_RX, lcy - self.SHIELD_RY, self.SHIELD_RX * 2, self.SHIELD_RY * 2), width=2)
+                    surface.blit(sh_surf, (cx - lcx, cy - lcy))
 
             if self.shield <= 0 and now < self.shield_break_until:
-                p = 1.0 - (self.shield_break_until - now) / 560.0
-                spread = 1.0 + p * 0.55
-                rx, ry = self.SHIELD_RX * spread, self.SHIELD_RY * spread
-                alpha = round(230 * (1.0 - p))
-                for k in range(10):
-                    a0 = k * math.tau / 10.0 + p * 0.35
-                    pts = []
-                    for j in range(6):
-                        a = a0 + j * (0.30 / 5.0)
-                        pts.append((round(lcx + math.cos(a) * rx), round(lcy + math.sin(a) * ry)))
-                    pygame.draw.lines(sh_surf, (135, 230, 255, alpha), False, pts, max(1, round(4 * (1.0 - p))))
-
-            surface.blit(sh_surf, (left, top))
+                p = max(0.0, min(1.0, 1.0 - (self.shield_break_until - now) / 560.0))
+                if not blit_anim_frame(surface, "shield_break", p * 12, (cx, cy)):
+                    lw, lh = int(self.SHIELD_RX * 3.3), int(self.SHIELD_RY * 3.3)
+                    sh_surf = pygame.Surface((lw, lh), pygame.SRCALPHA)
+                    pygame.draw.circle(sh_surf, (135, 230, 255, round(230 * (1 - p))), (lw // 2, lh // 2), round(80 + 30 * p), width=3)
+                    surface.blit(sh_surf, (cx - lw // 2, cy - lh // 2))
 
         # Полоски щита (голубая) и корпуса (красная) строго над щитом — всегда читаются
         bar_x = cx - 48

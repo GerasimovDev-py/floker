@@ -255,6 +255,39 @@ def _synth_rocket_launch(duration: float = 0.55) -> list[float]:
     return out
 
 
+def _synth_dash_boost(duration: float = 0.36) -> list[float]:
+    """Свуп-рывок двигателя: резкий отклик форсажа с воздушным свистом и глубоким импульсом."""
+    rng = random.Random(47)
+    n = int(duration * SR)
+    out = []
+    filt = _BiquadLP(600.0, 2.8, SR)
+    phase_sweep = 0.0
+    phase_sub = 0.0
+    for i in range(n):
+        t = i / SR
+        # Частота среза резко подскакивает в начале и плавно стекает вниз (эффект свиста мимо воздуха)
+        f_cut = 480.0 + 3200.0 * math.exp(-t * 14.0) * min(1.0, t / 0.012)
+        if i % 32 == 0:
+            filt.set_params(f_cut, 3.0, SR)
+        whoosh = filt.process(rng.uniform(-1.0, 1.0))
+
+        # Тональный свист форсажа с падающим питчем
+        sw_f = 160.0 + 720.0 * math.exp(-t * 16.0)
+        phase_sweep += math.tau * sw_f / SR
+        whistle = (math.sin(phase_sweep) + 0.25 * math.sin(2.0 * phase_sweep)) * math.exp(-t * 11.0) * 0.35
+
+        # Глубокий удар тяги
+        sub_f = 52.0 + 95.0 * math.exp(-t * 26.0)
+        phase_sub += math.tau * sub_f / SR
+        thump = math.sin(phase_sub) * math.exp(-t * 16.0) * 0.7
+
+        attack = min(1.0, t / 0.008)
+        tail = min(1.0, max(0.0, (duration - t) / 0.05)) ** 2
+        env = attack * tail * math.exp(-t * 5.2)
+        out.append(math.tanh((whoosh * 3.2 * env + whistle * env + thump * tail)))
+    return out
+
+
 def _synth_cannon_shot(duration: float = 0.28, seed: int = 7, pitch_mult: float = 1.0) -> list[float]:
     """Тяжёлая пушка: плотный низкий удар, тёплый энергетический разряд и короткий фильтрованный хлопок.
 
@@ -409,6 +442,7 @@ def ensure_audio_assets() -> Path:
         "buff.wav": (lambda: _synth_buff(), 0.62),
         "ui_click.wav": (lambda: _synth_ui_click(), 0.38),
         "rocket_launch.wav": (lambda: _synth_rocket_launch(), 0.7),
+        "dash_boost.wav": (lambda: _synth_dash_boost(), 0.8),
         "shoot_cannon_0.wav": (lambda: _synth_cannon_shot(0.28, seed=7, pitch_mult=1.0), 0.86),
         "shoot_cannon_1.wav": (lambda: _synth_cannon_shot(0.28, seed=19, pitch_mult=0.97), 0.86),
         "shoot_cannon_2.wav": (lambda: _synth_cannon_shot(0.28, seed=31, pitch_mult=1.03), 0.86),
@@ -513,6 +547,7 @@ class SoundManager:
                 ("buff", "buff.wav"),
                 ("ui_click", "ui_click.wav"),
                 ("rocket", "rocket_launch.wav"),
+                ("dash", "dash_boost.wav"),
             ):
                 self._sounds[key] = pygame.mixer.Sound(str(audio_dir / filename))
 
@@ -540,7 +575,7 @@ class SoundManager:
 
     def set_sfx_volume(self, volume: float) -> None:
         self.sfx_volume = max(0.0, min(1.0, volume))
-        factors = {"explosion": 0.8, "buff": 0.8, "ui_click": 0.7, "rocket": 0.62}
+        factors = {"explosion": 0.8, "buff": 0.8, "ui_click": 0.7, "rocket": 0.62, "dash": 0.72}
         for key, snd in self._sounds.items():
             snd.set_volume(self.sfx_volume * factors.get(key, 1.0))
         for tier in self._shoot_tiers:
@@ -614,6 +649,10 @@ class SoundManager:
     def play_rocket(self) -> None:
         if self.available and self.sfx_volume > 0:
             self._sounds["rocket"].play()
+
+    def play_dash(self) -> None:
+        if self.available and self.sfx_volume > 0 and "dash" in self._sounds:
+            self._sounds["dash"].play()
 
     def play_explosion(self) -> None:
         if self.available and self.sfx_volume > 0:

@@ -1,17 +1,18 @@
-"""Чёткий и контрастный рендеринг текста с естественным хинтингом и аккуратной обводкой."""
+"""Гладкий и чёткий рендеринг текста: 2× суперсемплинг FreeType с площадным сглаживанием и лёгкой тенью."""
 
 import os
 
 import pygame
 
-# Точные файлы шрифтов с нормальной жирностью и полной поддержкой кириллицы
 _WIN_FONTS = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
 
+# Чистые экранные шрифты с полной кириллицей. Для заголовков используем Bold (не сверхтяжёлый Black,
+# который с контуром давал «размазанные» буквы).
 _FONT_FILES = {
     ("ui", False): ["segoeui.ttf", "tahoma.ttf", "calibri.ttf", "arial.ttf"],
-    ("ui", True): ["segoeuib.ttf", "tahomabd.ttf", "calibrib.ttf", "arialbd.ttf"],
-    ("title", False): ["segoeuib.ttf", "seguibl.ttf", "bahnschrift.ttf", "segoeui.ttf"],
-    ("title", True): ["seguibl.ttf", "segoeuib.ttf", "bahnschrift.ttf", "segoeui.ttf"],
+    ("ui", True): ["segoeuib.ttf", "calibrib.ttf", "tahomabd.ttf", "arialbd.ttf"],
+    ("title", False): ["segoeui.ttf", "calibri.ttf", "tahoma.ttf"],
+    ("title", True): ["segoeuib.ttf", "calibrib.ttf", "tahomabd.ttf", "arialbd.ttf"],
     ("tech", False): ["bahnschrift.ttf", "segoeui.ttf", "tahoma.ttf"],
     ("tech", True): ["bahnschrift.ttf", "segoeuib.ttf", "tahomabd.ttf"],
 }
@@ -25,7 +26,7 @@ def _font_path(family: str, bold: bool) -> str | None:
         candidate = os.path.join(_WIN_FONTS, name)
         if os.path.exists(candidate):
             return candidate
-    for name in ("dejavusans", "arial", "tahoma"):
+    for name in ("segoeui", "calibri", "dejavusans", "arial", "tahoma"):
         path = pygame.font.match_font(name, bold=bold)
         if path:
             return path
@@ -33,7 +34,6 @@ def _font_path(family: str, bold: bool) -> str | None:
 
 
 def get_font(size: int, family: str = "ui", bold: bool = False) -> pygame.font.Font:
-    """Шрифт сразу в целевом размере — без двойного сглаживания и размытия контуров."""
     key = (max(6, int(size)), family, bold)
     if key not in _font_cache:
         path = _font_path(family, bold)
@@ -41,20 +41,19 @@ def get_font(size: int, family: str = "ui", bold: bool = False) -> pygame.font.F
     return _font_cache[key]
 
 
-def _render_mask(text: str, font: pygame.font.Font, spacing: int, rgb: tuple[int, int, int]) -> pygame.Surface:
-    """Рендерит маску цвета `rgb`. Каждый символ ставится целочисленно на общую базовую линию."""
-    if spacing <= 0:
-        return font.render(text, True, rgb)
-
-    glyphs = [font.render(ch, True, rgb) for ch in text]
-    advances = [font.size(ch)[0] for ch in text]
-    width = sum(advances) + spacing * max(0, len(text) - 1)
-    height = font.get_height()
+def _render_hi_mask(text: str, font_hi: pygame.font.Font, spacing_hi: int, rgb) -> pygame.Surface:
+    """Рисует маску в удвоенном разрешении (spacing_hi — трекинг в координатах удвоенного размера)."""
+    if spacing_hi <= 0:
+        return font_hi.render(text, True, rgb)
+    glyphs = [font_hi.render(ch, True, rgb) for ch in text]
+    advances = [font_hi.size(ch)[0] for ch in text]
+    width = sum(advances) + spacing_hi * max(0, len(text) - 1)
+    height = font_hi.get_height()
     surf = pygame.Surface((max(1, width), height), pygame.SRCALPHA)
-    x = 0
+    x = 0.0
     for glyph, adv in zip(glyphs, advances):
         surf.blit(glyph, (int(round(x)), 0))
-        x += adv + spacing
+        x += adv + spacing_hi
     return surf
 
 
@@ -70,40 +69,51 @@ def render_text(
     glow: tuple[int, int, int] | None = None,
     spacing: int = 0,
 ) -> pygame.Surface:
-    """Возвращает чёткую поверхность ровно по размеру строки (без смещения якоря)."""
-    cache_key = (text, size, color, bold, family, gradient, shadow, glow, spacing)
+    """Рисует строку через 2× суперсемплинг и площадной smoothscale.
+
+    Pygame поддерживает сглаживание глифов (antialias=True), но базовый FreeType-хинтинг на мелких
+    кеглях даёт ступенчатые кончики букв. Рендер в 2 раза больше и уменьшение площадным фильтром
+    (`smoothscale`) сглаживает контуры без размытия, а лёгкая одинарная тень вместо 4-направленной
+    чёрной обводки не съедает тонкие штрихи букв.
+    """
+    size = max(6, int(size))
+    cache_key = ("ss2", text, size, color, bold, family, gradient, shadow, glow, spacing)
     cached = _text_cache.get(cache_key)
     if cached is not None:
         return cached
 
-    font = get_font(size, family, bold)
-    white_mask = _render_mask(text, font, spacing, (255, 255, 255))
-    w, h = white_mask.get_size()
+    font_hi = get_font(size * 2, family, bold)
+    spacing_hi = int(spacing) * 2
+    raw_hi = _render_hi_mask(text, font_hi, spacing_hi, (255, 255, 255))
+    w = max(1, round(raw_hi.get_width() / 2))
+    h = max(1, round(raw_hi.get_height() / 2))
+    white_mask = pygame.transform.smoothscale(raw_hi, (w, h))
     canvas = pygame.Surface((w, h), pygame.SRCALPHA)
 
     if glow is not None:
-        # Мягкое неоновое свечение из чистых цветных копий без размытия альфа-маски ресемплингом
-        glow_mask = _render_mask(text, font, spacing, glow)
-        offsets = ((0, -3), (0, 3), (-3, 0), (3, 0))
-        halo_layer = pygame.Surface((w, h), pygame.SRCALPHA)
-        for ox, oy in offsets:
-            halo_layer.blit(glow_mask, (ox, oy))
-        for ox, oy in ((-2, -2), (2, -2), (-2, 2), (2, 2), (-2, 0), (2, 0), (0, -2), (0, 2)):
-            glow_copy = glow_mask.copy()
-            glow_copy.set_alpha(34)
-            canvas.blit(glow_copy, (ox, oy))
-        halo_layer.set_alpha(22)
-        canvas.blit(halo_layer, (0, 0))
+        # Мягкая рассеянная дымка свечения (малые альфы, без блочного двоения символов)
+        glow_mask = pygame.transform.smoothscale(
+            _render_hi_mask(text, font_hi, spacing_hi, glow), (w, h)
+        )
+        for ox, oy, a in ((0, -2, 24), (0, 2, 24), (-2, 0, 24), (2, 0, 24), (-1, -1, 34), (1, -1, 34), (-1, 1, 34), (1, 1, 34), (0, 0, 40)):
+            g = glow_mask.copy()
+            g.set_alpha(a)
+            canvas.blit(g, (ox, oy))
 
     if shadow:
-        # Тонкая тёмная окантовка + короткая тень на 1px: текст читается на ярком фоне без «двоения» букв
-        stroke = _render_mask(text, font, spacing, (4, 9, 20))
-        stroke.set_alpha(95)
-        for ox, oy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-            canvas.blit(stroke, (ox, oy))
-        drop = _render_mask(text, font, spacing, (0, 3, 10))
-        drop.set_alpha(175)
-        canvas.blit(drop, (0, 2))
+        # Тонкая мягкая тень: на мелком тексте только смещение в 1 px с умеренной альфой, без тёмного ободка
+        if size >= 20:
+            outline = pygame.transform.smoothscale(
+                _render_hi_mask(text, font_hi, spacing_hi, (5, 10, 22)), (w, h)
+            )
+            outline.set_alpha(52)
+            for ox, oy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                canvas.blit(outline, (ox, oy))
+        drop = pygame.transform.smoothscale(
+            _render_hi_mask(text, font_hi, spacing_hi, (3, 6, 16)), (w, h)
+        )
+        drop.set_alpha(105)
+        canvas.blit(drop, (0, 1))
 
     if gradient is not None:
         top_c, bot_c = gradient
@@ -115,12 +125,16 @@ def render_text(
         main.blit(white_mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
         canvas.blit(main, (0, 0))
     else:
-        canvas.blit(_render_mask(text, font, spacing, color), (0, 0))
+        canvas.blit(_render_hi_mask_colored(font_hi, text, spacing_hi, (w, h), color), (0, 0))
 
     if len(_text_cache) > 1200:
         _text_cache.clear()
     _text_cache[cache_key] = canvas
     return canvas
+
+
+def _render_hi_mask_colored(font_hi, text: str, spacing_hi: int, out_size: tuple[int, int], color) -> pygame.Surface:
+    return pygame.transform.smoothscale(_render_hi_mask(text, font_hi, spacing_hi, color), out_size)
 
 
 def text_width(
@@ -144,7 +158,7 @@ def draw_text(
     anchor: str = "topleft",
     **style,
 ) -> pygame.Rect:
-    """Рисует текст с привязкой по реальному прямоугольнику строки (без сдвигов от тени/свечения)."""
+    """Рисует текст с привязкой по реальному прямоугольнику строки."""
     img = render_text(text, size, color, **style)
     rect = img.get_rect()
     setattr(rect, anchor, pos)

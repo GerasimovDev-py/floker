@@ -58,9 +58,9 @@ class FrigateTests(unittest.TestCase):
     def test_shield_and_hull_values_and_visual_hit_feedback(self) -> None:
         f = self._combat_frigate()
         self.assertEqual(f.shield, float(FRIGATE_SHIELD_MAX))
-        self.assertEqual(f.max_shield, 120)
+        self.assertEqual(f.max_shield, 260)
         self.assertEqual(f.hp, float(FRIGATE_HP_MAX))
-        self.assertEqual(f.max_hp, 200)
+        self.assertEqual(f.max_hp, 580)
 
         now = 10_000
         f.take_damage(30, now, (f.x - 55, f.y + 60))
@@ -127,17 +127,17 @@ class FrigateTests(unittest.TestCase):
         self.assertLess(f.turret_angles[0], direct_ang - 0.03)
         self.assertGreater(f.turret_angles[0], direct_ang - 0.9)
 
-    def test_half_hp_triggers_missiles_and_base_hit_50(self) -> None:
+    def test_shield_loss_triggers_missiles_and_base_hit_50(self) -> None:
         f = self._combat_frigate(900, 400)
         now = 10_000
-        # Снимаем щит и часть корпуса, оставляя на 20 HP выше половины — ракет пока нет
-        half = f.max_hp * 0.5
-        f.take_damage(f.shield + (f.max_hp - half - 20), now)
-        self.assertEqual(f.hp, half + 20)
+        # Пока щит цел (даже при потере половины прочности ниже щита нет — пока щит не снят) ракет нет
+        f.take_damage(f.shield - 25, now)
+        self.assertGreater(f.shield, 0)
         self.assertFalse(f.missile_phase)
-        # Ровно половина HP корпуса -> аварийная пара ракет вылетает мгновенно (даже если фрегат погибнет следом)
-        f.take_damage(20, now + 20)
-        self.assertEqual(f.hp, half)
+        # Снимаем остаток щита -> ракетная фаза включается сразу, корпус при этом ещё почти цел
+        f.take_damage(25, now + 10)
+        self.assertEqual(f.shield, 0.0)
+        self.assertGreater(f.hp, f.max_hp * 0.9)
         self.assertTrue(f.missile_phase)
         self.assertGreaterEqual(f.missiles_launched, 2)
         missiles = f.drain_missiles()
@@ -170,15 +170,16 @@ class FrigateTests(unittest.TestCase):
             finally:
                 g.audio.pause_music()
 
-    def test_wave10_frigate_quota_and_missiles_block_wave_end(self) -> None:
-        self.assertEqual(WaveManager.frigate_quota(1, 9), 0)
-        self.assertEqual(WaveManager.frigate_quota(1, 10), 1)
-        self.assertEqual(WaveManager.frigate_quota(1, 12), 2)
-        self.assertEqual(WaveManager.frigate_quota(1, 15), 3)
-        self.assertEqual(WaveManager.frigate_quota(2, 12), 0)
+    def test_wave7_frigate_quota_and_missiles_block_wave_end(self) -> None:
+        self.assertEqual(WaveManager.frigate_quota(1, 6), 0)
+        self.assertEqual(WaveManager.frigate_quota(1, 7), 1)
+        self.assertEqual(WaveManager.frigate_quota(1, 8), 1)
+        self.assertEqual(WaveManager.frigate_quota(1, 9), 2)
+        self.assertEqual(WaveManager.frigate_quota(1, 15), 5)
+        self.assertEqual(WaveManager.frigate_quota(2, 7), 1)
 
         w = WaveManager(level=1)
-        w.wave = 10
+        w.wave = 7
         w._start_wave(0)
         self.assertEqual(w.frigate_total, 1)
         w.spawned = w.total
@@ -272,7 +273,8 @@ class PlayerBaseSquadTests(unittest.TestCase):
 
     def test_player_inertia_acceleration_and_coasting(self) -> None:
         p = Player()
-        p.rect.center = (640, 500)
+        # Стартуем у левого края, чтобы тяжёлому кораблю хватило ~1000 px разгона и длинного скольжения без упора в стену
+        p.rect.center = (140, 360)
         p.vx = p.vy = 0.0
         p._fx, p._fy = float(p.rect.x), float(p.rect.y)
         p._last_rect_pos = (p.rect.x, p.rect.y)
@@ -284,20 +286,30 @@ class PlayerBaseSquadTests(unittest.TestCase):
         first_vx = p.vx
         top_vx = p.speed * 75.0
         self.assertGreater(first_vx, 0.0)
-        self.assertLess(first_vx, top_vx * 0.5, "первый кадр разгона должен быть плавным, без мгновенного рывка")
+        self.assertLess(first_vx, top_vx * 0.12, "первый кадр разгона очень плавный и тяжёлый, без рывка")
         for _ in range(40):
             p.move(keys, dt_s=dt)
-        self.assertGreater(p.vx, top_vx * 0.97)
+        self.assertGreater(p.vx, top_vx * 0.6, "к 40-му кадру тяжёлый корабль набрал больше половины скорости")
+        self.assertLess(p.vx, top_vx * 0.85, "но всё ещё разгоняется инерционно, а не мгновенно")
+        for _ in range(80):
+            p.move(keys, dt_s=dt)
+        self.assertGreater(p.vx, top_vx * 0.92)
 
-        # Отпускаем клавишу — корабль продолжает скользить по инерции, а потом тормозит
+        # Отпускаем клавишу — длинное тяжёлое космическое скольжение (как у массивного корабля)
         free_keys = defaultdict(bool)
         x_before_release = p.rect.x
+        vx_before_release = p.vx
         p.move(free_keys, dt_s=dt)
-        self.assertGreater(p.vx, top_vx * 0.5, "после отпускания клавиши остаётся инерционное скольжение")
+        self.assertGreater(p.vx, vx_before_release * 0.95, "после отпускания скорость почти не теряется")
         for _ in range(85):
             p.move(free_keys, dt_s=dt)
+        self.assertGreater(abs(p.vx), top_vx * 0.12, "даже спустя >1 с скольжения корабль сохраняет ощутимую скорость")
+        self.assertLess(abs(p.vx), top_vx * 0.35)
+        self.assertGreater(p.rect.x, x_before_release + 200, "тяжёлый корабль проезжает большой инерционный путь")
+        # При длительном отпускании сопротивление всё же постепенно гасит скорость
+        for _ in range(330):
+            p.move(free_keys, dt_s=dt)
         self.assertLess(abs(p.vx), 1.0)
-        self.assertGreater(p.rect.x, x_before_release + 20, "корабль проезжает инерционный путь после отпускания")
 
     def test_player_bullets_real_scale_and_base_200_hp(self) -> None:
         b = Bullet(100, 100, (0, -1))

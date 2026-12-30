@@ -6,6 +6,7 @@ from .buff import Buff, FireRateBuff
 from .bullet import Bullet
 from .enemy import EnemyBullet, EnemyFighter
 from .frigate import EnemyFrigate
+from .boss import EnemyDreadnought, ShieldDrone
 from .missile import BaseMissile
 from .player import Player
 from .soldier import Soldier
@@ -18,6 +19,8 @@ __all__ = [
     "Buff",
     "Bullet",
     "EnemyBullet",
+    "EnemyDreadnought",
+    "ShieldDrone",
     "EnemyFighter",
     "EnemyFrigate",
     "FireRateBuff",

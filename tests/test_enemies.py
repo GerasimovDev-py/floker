@@ -149,19 +149,19 @@ class EnemyWaveAndCombatTests(unittest.TestCase):
         pygame.display.set_mode((1280, 720))
 
     def test_enemy_quota_schedule_and_wave_completion(self) -> None:
-        self.assertEqual([WaveManager.enemy_quota(1, w) for w in (1, 2, 3)], [0, 0, 0])
-        # С ростом волны истребителей становится строго больше: 2, 3, 4, 5... (до потолка 12)
-        self.assertEqual(WaveManager.enemy_quota(1, 4), 2)
-        self.assertEqual(WaveManager.enemy_quota(1, 5), 3)
-        self.assertEqual(WaveManager.enemy_quota(1, 6), 4)
-        self.assertEqual(WaveManager.enemy_quota(1, 8), 6)
-        self.assertEqual(WaveManager.enemy_quota(1, 30), 12)
-        quotas = [WaveManager.enemy_quota(1, w) for w in range(4, 15)]
+        self.assertEqual([WaveManager.enemy_quota(1, w) for w in (1, 2, 3)], [0, 2, 3])
+        # Истребители начинаются со 2-й волны и растут с каждой волной: 2, 3, 4, 5...
+        self.assertEqual(WaveManager.enemy_quota(1, 4), 4)
+        self.assertEqual(WaveManager.enemy_quota(1, 5), 5)
+        self.assertEqual(WaveManager.enemy_quota(1, 6), 6)
+        self.assertEqual(WaveManager.enemy_quota(1, 8), 8)
+        self.assertEqual(WaveManager.enemy_quota(1, 15), 15)
+        quotas = [WaveManager.enemy_quota(1, w) for w in range(2, 16)]
         self.assertTrue(all(b > a for a, b in zip(quotas, quotas[1:])))
-        self.assertEqual(WaveManager.enemy_quota(2, 6), 0, "на первом уровне — специальное условие появления")
+        self.assertEqual(WaveManager.enemy_quota(2, 2), 2, "открытые планеты также запускают полноценные волны")
 
         w = WaveManager(level=1)
-        w.wave = 4
+        w.wave = 2
         w._start_wave(0)
         self.assertEqual(w.enemy_total, 2)
         self.assertFalse(w.should_spawn_enemy(ENEMY_FIRST_SPAWN_DELAY_MS - 1))
@@ -176,7 +176,7 @@ class EnemyWaveAndCombatTests(unittest.TestCase):
         self.assertTrue(w.should_spawn_enemy(20_002))
         self.assertTrue(w.update(20_003, [], 2.0, 900, active_enemies=0))
 
-    def test_game_spawns_fighters_from_wave_four_and_cleans_up(self) -> None:
+    def test_game_spawns_fighters_from_wave_two_and_cleans_up(self) -> None:
         from floker.game import Game
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -186,13 +186,13 @@ class EnemyWaveAndCombatTests(unittest.TestCase):
                 self.assertEqual(g.waves.enemy_total, 0)
                 self.assertEqual(g.enemies, [])
 
-                g.waves.wave = 4
+                g.waves.wave = 2
                 g.waves._start_wave(0)
                 sw, sh = g.screen.get_size()
                 g._spawn_scheduled_enemies(1000, sw)
                 self.assertEqual(g.enemies, [])
                 g._spawn_scheduled_enemies(ENEMY_FIRST_SPAWN_DELAY_MS, sw)
-                # В 4-й волне истребители влетают звеном из 2 кораблей — оба сразу на поле
+                # Во 2-й волне истребители влетают звеном из 2 кораблей — оба сразу на поле
                 self.assertEqual(len(g.enemies), 2)
                 self.assertGreater(g.enemy_alert_until, 0)
                 self.assertEqual(g.waves.enemies_left(len(g.enemies)), 2)
@@ -214,7 +214,7 @@ class EnemyWaveAndCombatTests(unittest.TestCase):
                 self.assertEqual(g.enemies, [])
                 self.assertEqual(g.state, "upgrade")
                 g._close_shop_next_wave()
-                self.assertEqual(g.waves.wave, 5)
+                self.assertEqual(g.waves.wave, 3)
                 self.assertEqual(g.waves.enemy_total, 3)
             finally:
                 g.audio.pause_music()
@@ -244,8 +244,8 @@ class EnemyWaveAndCombatTests(unittest.TestCase):
                 self.assertEqual(e1.hp, e1.max_hp - 20)
                 self.assertEqual(g._collect_enemy_deaths(), 0)
 
-                # Добиваем первого обычной пулей
-                finisher = Bullet(500, 350, (0, -1), damage=100)
+                # Добиваем первого обычной пулей (с уроном, перекрывающим текущее HP истребителя)
+                finisher = Bullet(500, 350, (0, -1), damage=e1.hp + 20)
                 finisher.rect.center = (500, 350)
                 g.bullets.append(finisher)
                 handle_bullets_vs_enemies(g.bullets, g.enemies, now)
@@ -257,7 +257,7 @@ class EnemyWaveAndCombatTests(unittest.TestCase):
                 self.assertEqual(g.waves.killed, 0, "сбитые истребители не искажают счётчик сбитых астероидов")
 
                 # Ракета убивает оставшегося истребителя и даёт фиолетовый сплеш
-                rocket = Bullet(e2.rect.centerx, e2.rect.centery, (0, -1), damage=110, is_rocket=True, splash_radius=145)
+                rocket = Bullet(e2.rect.centerx, e2.rect.centery, (0, -1), damage=e2.hp + 30, is_rocket=True, splash_radius=145)
                 rocket.rect.center = e2.rect.center
                 g.bullets.append(rocket)
                 splashes, _ = handle_bullets_vs_enemies(g.bullets, g.enemies, now)

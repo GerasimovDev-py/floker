@@ -16,6 +16,7 @@ from ..constants import (
     SOLDIER_RANGE,
 )
 from ..sprites import get_soldier_rifle_sprite, get_soldier_sprite
+from ..textures import blit_anim_frame, get_animation, get_texture
 from .asteroid import Asteroid
 from .bullet import Bullet
 
@@ -51,6 +52,7 @@ class Soldier:
         self.patrol_target_x = self.x + (200.0 if index % 2 == 0 else -200.0)
         self.next_patrol_at = 0
         self.age_s = self.rng.uniform(0.0, 5.0)
+        self.walk_phase = self.rng.uniform(0.0, 1.0)
         self.aim_angle = -math.pi / 2
         self.rifle_angle = -math.pi / 2
         self.facing_left = False
@@ -76,7 +78,9 @@ class Soldier:
         """Возвращает (hx, hy) хвата в руке и (mx, my) точного среза дула вдоль вектора ствола."""
         hx = self.x + (-self.HAND_DX if self.facing_left else self.HAND_DX)
         hy = center_y + self.HAND_DY
+        return self._muzzle_from_hand(hx, hy)
 
+    def _muzzle_from_hand(self, hx: float, hy: float) -> tuple[float, float, float, float]:
         rifle = get_soldier_rifle_sprite()
         rw, rh = rifle.get_width(), rifle.get_height()
         piv_x, piv_y = rw * 0.2027, rh * 0.52
@@ -143,12 +147,18 @@ class Soldier:
         margin = 28.0
         tx = max(margin, min(sw - margin, self.patrol_target_x))
         dx = tx - self.x
+        prev_x = self.x
         step = SOLDIER_PATROL_SPEED * dt_s
         if abs(dx) <= step:
             self.x = tx
         else:
             self.x += math.copysign(step, dx)
         self.x = max(margin, min(sw - margin, self.x))
+        # Фаза шага продвигается на реально пройденную дистанцию — ноги перебирают в темпе движения
+        walk_anim = get_animation("soldier_walk")
+        stride_px = walk_anim.get("stride_px", 17.33) if walk_anim else 17.33
+        moved_px = abs(self.x - prev_x)
+        self.walk_phase = (self.walk_phase + moved_px / max(1.0, stride_px)) % 1.0
         center_y = self._center_y(deck_top)
 
         # Цель — астероид, ближайший к падению на базу из доступных
@@ -195,24 +205,45 @@ class Soldier:
 
     def draw(self, surface: pygame.Surface, deck_top: int, now: int) -> None:
         moving = abs(self.patrol_target_x - self.x) > 8.0
-        bob = math.sin(self.age_s * 11.0) * 1.0 if moving else 0.0
-        cy = self._center_y(deck_top) + bob
+        base_cy = self._center_y(deck_top)
+        anim_name = "soldier_walk_left" if self.facing_left else "soldier_walk"
+        walk_anim = get_animation(anim_name)
 
-        pygame.draw.ellipse(surface, (12, 16, 24), (round(self.x - 9), round(deck_top), 18, 5))
-        body_img = get_soldier_sprite(self.facing_left)
-        surface.blit(body_img, body_img.get_rect(center=(round(self.x), round(cy))))
+        shadow = get_texture("units/soldier_shadow.png")
+        if shadow is not None:
+            surface.blit(shadow, (round(self.x - 12), deck_top))
+        else:
+            pygame.draw.ellipse(surface, (12, 16, 24), (round(self.x - 9), round(deck_top), 18, 5))
 
-        # Рисуем только настоящий ствол из спрайта, сидящий в руках у хвата — никаких палок из центра тела
-        hx, hy, mx, my = self._muzzle_geometry(cy)
+        if walk_anim is not None and moving:
+            count = len(walk_anim["frames"])
+            frame_idx = int(self.walk_phase * count) % count
+            blit_anim_frame(surface, anim_name, frame_idx, (self.x, base_cy), use_pivot=True)
+            if "hand_dx" in walk_anim and "hand_dy" in walk_anim:
+                hx = self.x + walk_anim["hand_dx"][frame_idx]
+                hy = base_cy + walk_anim["hand_dy"][frame_idx]
+                _, _, mx, my = self._muzzle_from_hand(hx, hy)
+            else:
+                hx, hy, mx, my = self._muzzle_geometry(base_cy)
+        else:
+            body_img = get_soldier_sprite(self.facing_left)
+            surface.blit(body_img, body_img.get_rect(center=(round(self.x), round(base_cy))))
+            hx, hy, mx, my = self._muzzle_geometry(base_cy)
+
+        # Винтовка в руках с учётом смещения хвата в кадрах шага
         self._blit_rifle(surface, hx, hy)
 
         if now < self.flash_until:
-            fwd = (math.cos(self.rifle_angle), math.sin(self.rifle_angle))
-            side = (-math.sin(self.rifle_angle), math.cos(self.rifle_angle))
-            tip = (mx + fwd[0] * 9.0, my + fwd[1] * 9.0)
-            left = (mx + side[0] * 3.2, my + side[1] * 3.2)
-            right = (mx - side[0] * 3.2, my - side[1] * 3.2)
-            pygame.draw.polygon(surface, (255, 150, 35), [tip, left, right])
-            inner = (mx + fwd[0] * 5.0, my + fwd[1] * 5.0)
-            pygame.draw.circle(surface, (255, 240, 175), (round(mx), round(my)), 2)
-            pygame.draw.line(surface, (255, 245, 200), (round(mx), round(my)), (round(inner[0]), round(inner[1])), 2)
+            deg = -math.degrees(self.rifle_angle) - 90
+            flash_progress = max(0.0, min(0.999, 1.0 - (self.flash_until - now) / 55.0))
+            if not blit_anim_frame(surface, "muzzle_soldier", flash_progress * 6, (mx, my),
+                                   rot_deg=deg, use_pivot=True):
+                fwd = (math.cos(self.rifle_angle), math.sin(self.rifle_angle))
+                side = (-math.sin(self.rifle_angle), math.cos(self.rifle_angle))
+                tip = (mx + fwd[0] * 9.0, my + fwd[1] * 9.0)
+                left = (mx + side[0] * 3.2, my + side[1] * 3.2)
+                right = (mx - side[0] * 3.2, my - side[1] * 3.2)
+                pygame.draw.polygon(surface, (255, 150, 35), [tip, left, right])
+                inner = (mx + fwd[0] * 5.0, my + fwd[1] * 5.0)
+                pygame.draw.circle(surface, (255, 240, 175), (round(mx), round(my)), 2)
+                pygame.draw.line(surface, (255, 245, 200), (round(mx), round(my)), (round(inner[0]), round(inner[1])), 2)

@@ -13,6 +13,7 @@ from ..constants import (
     MIN_SHOOT_DELAY,
 )
 from ..sprites import get_buff_glow, get_buff_sprite
+from ..textures import blit_anim_frame
 
 
 class Buff:
@@ -30,10 +31,12 @@ class Buff:
         return self.rect.top > screen_height
 
     def draw(self, surface: pygame.Surface) -> None:
-        pulse = 1.0 + 0.14 * math.sin(pygame.time.get_ticks() * 0.007)
-        glow_size = round(72 * pulse)
-        glow = pygame.transform.smoothscale(get_buff_glow(), (glow_size, glow_size))
-        surface.blit(glow, glow.get_rect(center=self.rect.center), special_flags=pygame.BLEND_RGB_ADD)
+        now = pygame.time.get_ticks()
+        if not blit_anim_frame(surface, "buff_pulse", now // 60, self.rect.center, additive=True):
+            pulse = 1.0 + 0.14 * math.sin(now * 0.007)
+            glow_size = round(72 * pulse)
+            glow = pygame.transform.smoothscale(get_buff_glow(), (glow_size, glow_size))
+            surface.blit(glow, glow.get_rect(center=self.rect.center), special_flags=pygame.BLEND_RGB_ADD)
         badge = get_buff_sprite()
         surface.blit(badge, badge.get_rect(center=self.rect.center))
 

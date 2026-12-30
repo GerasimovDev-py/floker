@@ -5,7 +5,8 @@ import math
 import pygame
 
 from ..constants import BULLET_HEIGHT, BULLET_SPEED, BULLET_WIDTH
-from ..sprites import get_bolt_sprite
+from ..sprites import get_bolt_sprite, get_player_rocket_sprite
+from ..textures import blit_anim_frame, get_scaled_surface, get_texture
 
 
 class Bullet:
@@ -55,23 +56,33 @@ class Bullet:
             surface.blit(bolt, bolt.get_rect(center=self.rect.center), special_flags=pygame.BLEND_RGB_ADD)
             return
 
-        # Фиолетовый трассер ракеты
+        # Фиолетовый трассер ракеты — спрайты шлейфа
         n = len(self.trail)
+        puff_src = get_texture("particles/rocket_trail_puff.png")
         for i, pt in enumerate(self.trail):
             ratio = (i + 1) / max(1, n)
             r_outer = max(1, round(9 * ratio))
-            pygame.draw.circle(surface, (70, 15, 105), pt, r_outer)
-            pygame.draw.circle(surface, (155, 55, 235), pt, max(1, round(r_outer * 0.55)))
+            if puff_src is not None:
+                d = r_outer * 2
+                sp = get_scaled_surface(puff_src, "rocket_puff", d, d)
+                surface.blit(sp, sp.get_rect(center=pt))
+            else:
+                pygame.draw.circle(surface, (70, 15, 105), pt, r_outer)
+                pygame.draw.circle(surface, (155, 55, 235), pt, max(1, round(r_outer * 0.55)))
 
-        # Корпус ракеты и яркий фиолетовый хвост
+        # Корпус ракеты из спрайта и кадровое фиолетовое пламя хвоста
         angle = math.atan2(self.vy, self.vx)
         fwd = (math.cos(angle), math.sin(angle))
         side = (-math.sin(angle), math.cos(angle))
         cx, cy = self.rect.center
-        nose = (cx + fwd[0] * 10, cy + fwd[1] * 10)
-        left = (cx - fwd[0] * 7 + side[0] * 4.5, cy - fwd[1] * 7 + side[1] * 4.5)
-        right = (cx - fwd[0] * 7 - side[0] * 4.5, cy - fwd[1] * 7 - side[1] * 4.5)
-        pygame.draw.polygon(surface, (215, 150, 255), [nose, left, right])
-        tail = (cx - fwd[0] * 14, cy - fwd[1] * 14)
-        pygame.draw.circle(surface, (235, 170, 255), (round(tail[0]), round(tail[1])), 4)
-        pygame.draw.circle(surface, (205, 85, 255), self.rect.center, 11, width=2)
+        deg = -math.degrees(angle) - 90
+        body_img = get_player_rocket_sprite()
+        rot = pygame.transform.rotozoom(body_img, deg, 1.0)
+        surface.blit(rot, rot.get_rect(center=(cx, cy)))
+
+        ex, ey = cx - fwd[0] * 12, cy - fwd[1] * 12
+        if not blit_anim_frame(surface, "rocket_thruster", pygame.time.get_ticks() // 40, (ex, ey),
+                               rot_deg=deg, use_pivot=True):
+            tail = (cx - fwd[0] * 14, cy - fwd[1] * 14)
+            pygame.draw.circle(surface, (235, 170, 255), (round(tail[0]), round(tail[1])), 4)
+            pygame.draw.circle(surface, (205, 85, 255), self.rect.center, 11, width=2)

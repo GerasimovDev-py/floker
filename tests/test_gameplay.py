@@ -298,12 +298,24 @@ class PersistentProfileTests(unittest.TestCase):
 
 
 class EconomyAndWaveTests(unittest.TestCase):
-    def test_wave_one_cannot_buy_even_two_cheapest_upgrades(self) -> None:
+    def test_wave_one_payout_allows_two_plus_meaningful_upgrades(self) -> None:
         wave_one_payout = WAVE_BASE_COUNT * CREDITS_PER_KILL + WAVE_BONUS_BASE + WAVE_BONUS_STEP
         lvl0_costs = sorted(get_upgrade_cost(key, PlayerBuild()) for key in UPGRADE_PRICES)
-        self.assertLess(wave_one_payout, lvl0_costs[0] + lvl0_costs[1])
-        self.assertLess(wave_one_payout, sum(lvl0_costs[:3]))
-        self.assertGreaterEqual(wave_one_payout, lvl0_costs[0])  # одно базовое улучшение доступно
+        build = PlayerBuild()
+        # После 1-й волны игрок может купить минимум два дешёвых улучшения или одно сильное (турель/ширину залпа)
+        self.assertGreaterEqual(wave_one_payout, lvl0_costs[0] + lvl0_costs[1])
+        self.assertGreaterEqual(wave_one_payout, get_upgrade_cost("turret", build))
+        self.assertGreaterEqual(wave_one_payout, get_upgrade_cost("spread", build))
+        # Даже при частичной зачистке (половина астероидов) хватает на полезную карту
+        partial = (WAVE_BASE_COUNT // 2) * CREDITS_PER_KILL + WAVE_BONUS_BASE + WAVE_BONUS_STEP
+        self.assertGreaterEqual(partial, get_upgrade_cost("damage", build))
+        # При любой тройке карт в первом магазине хотя бы две карты можно купить на награду за волну
+        from itertools import combinations
+        from floker.systems.upgrades import is_upgrade_available
+        pool = [k for k in UPGRADE_PRICES if is_upgrade_available(k, build, allow_repair=True)] + ["minigun", "rocket"]
+        for trio in combinations(pool, 3):
+            affordable = sum(1 for k in trio if get_upgrade_cost(k, build) <= wave_one_payout)
+            self.assertGreaterEqual(affordable, 2, f"после 1-й волны почти ничего нельзя купить для карт {trio}")
 
     def test_waves_grow_in_count_speed_and_spawn_density(self) -> None:
         waves = WaveManager()
