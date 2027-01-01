@@ -8,23 +8,24 @@ from ..constants import (
     MAX_SQUAD_SOLDIERS,
     MAX_TURRETS,
     UPGRADE_PRICES,
+    UPGRADE_ROLL_WEIGHTS,
     WEAPON_CARD_PRICES,
     WEAPON_NAMES,
 )
 from .build import PlayerBuild
 
 UPGRADE_INFO: dict[str, tuple[str, str]] = {
-    "base_hp": ("Прочность базы", f"+{BASE_HP_UPGRADE_AMOUNT} к максимальному HP базы и мгновенное лечение на +{BASE_HP_UPGRADE_AMOUNT} HP."),
-    "move_speed": ("Скорость корабля", "+15% к скорости передвижения корабля навсегда."),
-    "bullet_speed": ("Скорость снарядов", "+20% к скорости полёта всех снарядов навсегда."),
-    "fire_rate": ("Скорострельность", "-15% к задержке выстрела. Стакается многократно!"),
-    "damage": ("Мощность урона", "Увеличивает урон снарядов и силу взрыва ракет."),
-    "spread": ("Ширина залпа", "+1 снаряд за выстрел в ширину — огонь накрывает большую площадь."),
-    "turret": ("Тяжёлая турель", "Всегда надёжно сбивает астероиды в зоне досягаемости. По вражеским кораблям попадает с шансом 50%."),
-    "squad": ("Оперативная группа", "+1 боец на фундаменте базы. Часто стреляет боевыми автоматами и сбивает астероиды."),
-    "repair": ("Ремонт базы", f"Мгновенно восстанавливает {int(BASE_REPAIR_FRACTION * 100)}% максимального HP базы."),
-    "minigun": ("Оружие: Пулемёт", "Очень высокая скорострельность. Остаётся с вами до конца уровня."),
-    "rocket": ("Оружие: Ракетница", "Мощный урон и сплеш. Закрепляется и остаётся с вами до конца уровня."),
+    "base_hp": ("Прочность базы", f"+{BASE_HP_UPGRADE_AMOUNT} к макс. HP базы, сразу чинит её на {BASE_HP_UPGRADE_AMOUNT} HP."),
+    "move_speed": ("Скорость корабля", "+15% к скорости полёта."),
+    "bullet_speed": ("Скорость снарядов", "+20% к скорости снарядов."),
+    "fire_rate": ("Скорострельность", "-15% к задержке между выстрелами."),
+    "damage": ("Урон орудий", "Повышает урон пушки, пулемёта и ракет."),
+    "spread": ("Ширина залпа", "+1 снаряд в каждый залп."),
+    "turret": ("Тяжёлая турель", "Половина экрана, камни 100%. По кораблям наводится долго."),
+    "squad": ("Оперативная группа", "+1 боец на базе. Стреляет по астероидам и кораблям врага."),
+    "repair": ("Ремонт базы", f"Восстанавливает {int(BASE_REPAIR_FRACTION * 100)}% прочности базы."),
+    "minigun": ("Пулемёт", "Высокая скорострельность. До конца уровня."),
+    "rocket": ("Ракетница", "Взрывается рядом с врагами. До конца уровня."),
 }
 
 
@@ -57,11 +58,36 @@ def roll_upgrades(
     *,
     allow_repair: bool = True,
 ) -> list[str]:
-    """Выбирает `count` разных доступных улучшений. Ремонт исключается на полной базе."""
+    """Выбирает `count` разных доступных улучшений со взвешенным шансом (без повторов).
+
+    Ремонт исключается на полной базе. Карты с малым весом в `UPGRADE_ROLL_WEIGHTS`
+    (например «Ширина залпа») выпадают значительно реже остальных.
+    """
     rng = rng or random
-    available = [key for key in UPGRADE_INFO if is_upgrade_available(key, build, allow_repair=allow_repair)]
-    rng.shuffle(available)
-    return available[:count]
+    pool = [
+        (key, float(UPGRADE_ROLL_WEIGHTS.get(key, 1.0)))
+        for key in UPGRADE_INFO
+        if is_upgrade_available(key, build, allow_repair=allow_repair)
+    ]
+    chosen: list[str] = []
+    while pool and len(chosen) < count:
+        total_weight = sum(w for _, w in pool)
+        if total_weight <= 0:
+            # Все оставшиеся карты с нулевым весом — добираем равномерно, чтобы магазин не пустовал
+            rest = [key for key, _ in pool]
+            rng.shuffle(rest)
+            chosen.extend(rest[:count - len(chosen)])
+            break
+        roll = rng.uniform(0.0, total_weight)
+        acc = 0.0
+        picked_idx = len(pool) - 1
+        for i, (_, weight) in enumerate(pool):
+            acc += weight
+            if roll <= acc:
+                picked_idx = i
+                break
+        chosen.append(pool.pop(picked_idx)[0])
+    return chosen
 
 
 def upgrade_label(upgrade_id: str) -> str:

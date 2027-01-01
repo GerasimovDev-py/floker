@@ -23,16 +23,16 @@ _STAT_BADGES = [
 
 _TOOLTIP_NAMES = {
     "cannon": "Тяжёлая пушка — базовое оружие",
-    "minigun": "Пулемёт — выбранный тип оружия",
-    "rocket": "Ракетница — выбранный тип оружия",
-    "fire_rate": "Модуль скорострельности",
-    "spread": "Ширина залпа (доп. снаряды)",
-    "damage": "Модуль урона",
-    "move_speed": "Двигатели скорости",
-    "bullet_speed": "Ускоритель снарядов",
-    "base_hp": "Броня базы",
-    "turret": "Тяжёлые турели (по камням надёжно, по кораблям 50%)",
-    "squad": "Оперативная группа — солдаты на базе",
+    "minigun": "Пулемёт — выбранное оружие",
+    "rocket": "Ракетница — выбранное оружие",
+    "fire_rate": "Скорострельность",
+    "spread": "Ширина залпа",
+    "damage": "Урон орудий",
+    "move_speed": "Скорость корабля",
+    "bullet_speed": "Скорость снарядов",
+    "base_hp": "Прочность базы",
+    "turret": "Тяжёлая турель — бьёт камни наверняка, по кораблям наводится долго",
+    "squad": "Оперативная группа",
 }
 
 
@@ -76,6 +76,7 @@ class Hud:
         frigate_count: int = 0,
         frigates_left: int = 0,
         frigate_notice: str = "",
+        pause_label: str = "Esc",
     ) -> None:
         w, h = surface.get_size()
 
@@ -141,6 +142,8 @@ class Hud:
         draw_panel(surface, center_panel, accent=(95, 175, 255), alpha=228, radius=14, brackets=False)
 
         inner_w = center_panel.width - 32
+        total_w = getattr(waves, "total_waves", TOTAL_WAVES)
+        raider_total = getattr(waves, "raider_total", 0)
         if waves.in_break:
             seconds_left = max(0, math.ceil((waves.break_ends_at - now) / 1000))
             t1 = f"Передышка перед волной {waves.wave}/{TOTAL_WAVES}"
@@ -149,15 +152,15 @@ class Hud:
                       _fit_font_size(t1, inner_w, 21, 16), (255, 215, 110), bold=True, anchor="center")
             draw_text(surface, t2, (w // 2, center_panel.top + 59),
                       _fit_font_size(t2, inner_w, 18, 14), (150, 235, 255), bold=True, anchor="center")
-        elif getattr(waves, "is_final_wave", False):
-            title = f"Волна {waves.wave}/{TOTAL_WAVES}  •  ФИНАЛЬНЫЙ БОСС"
+        elif getattr(waves, "has_boss_wave", getattr(waves, "is_final_wave", False)):
+            title = f"Волна {waves.wave}/{total_w}  •  ФИНАЛЬНЫЙ БОСС"
             tsize = _fit_font_size(title, inner_w, 21, 15)
             draw_text(surface, title, (w // 2, center_panel.top + 18), tsize, (255, 190, 195),
                       bold=True, anchor="midtop")
             draw_text(surface, "Победите линкор, чтобы открыть планету!",
                       (w // 2, center_panel.top + 59), 14, (235, 185, 200), bold=True, anchor="center")
         else:
-            title = f"Волна {waves.wave}/{TOTAL_WAVES}  •  камней: {waves.total}"
+            title = f"Волна {waves.wave}/{total_w}" + (f"  •  камней: {waves.total}" if waves.total else "  •  ФИНАЛЬНАЯ ВОЛНА")
             tsize = _fit_font_size(title, inner_w, 21, 15)
             draw_text(surface, title, (w // 2, center_panel.top + 18), tsize, (205, 234, 255),
                       bold=True, anchor="midtop")
@@ -170,11 +173,14 @@ class Hud:
             draw_text(surface, f"{waves.resolved} из {waves.total}  •  сбито: {waves.killed}",
                       (w // 2, bar.bottom + 10), 14, (186, 206, 234), anchor="midtop", shadow=False)
 
-        if waves.enemy_total > 0 and not waves.in_break:
-            left = waves.enemies_left(enemy_count)
+        if (waves.enemy_total > 0 or raider_total > 0) and not waves.in_break:
+            left = (waves.enemies_left(enemy_count) if raider_total == 0 else
+                    (max(0, waves.raider_total - waves.raiders_spawned) + enemy_count))
             chip = pygame.Rect(center_panel.left, center_panel.bottom + 8, center_panel.width, 32)
-            draw_panel(surface, chip, accent=(235, 75, 95), alpha=230, radius=10, brackets=False)
-            label = "ВНИМАНИЕ: истребители!" if enemy_alert else f"Истребители: осталось {left} · в бою {enemy_count}"
+            draw_panel(surface, chip, accent=(255, 120, 50) if raider_total > 0 else (235, 75, 95), alpha=230, radius=10, brackets=False)
+            kind_lbl = "разбойники" if raider_total > 0 else "истребители"
+            label = (f"ВНИМАНИЕ: {kind_lbl}!" if enemy_alert else f"Разбойники: осталось {left} · в бою {enemy_count}" if raider_total > 0
+                     else f"Истребители: осталось {left} · в бою {enemy_count}")
             lsize = _fit_font_size(label, chip.width - 34, 14, 11)
             pulse = math.sin(now * 0.012) > 0
             dot_col = (255, 95, 110) if (not enemy_alert or pulse) else (150, 45, 60)
@@ -183,7 +189,7 @@ class Hud:
                       (255, 195, 205) if enemy_alert else (242, 212, 218), bold=True, anchor="center", shadow=False)
 
         if waves.frigate_total > 0 and not waves.in_break:
-            extra_offset = 40 if (waves.enemy_total > 0 and not waves.in_break) else 0
+            extra_offset = 40 if ((waves.enemy_total > 0 or raider_total > 0) and not waves.in_break) else 0
             fchip = pygame.Rect(center_panel.left, center_panel.bottom + 8 + extra_offset, center_panel.width, 32)
             draw_panel(surface, fchip, accent=(255, 145, 45), alpha=232, radius=10, brackets=False)
             active_f = frigate_count
@@ -199,7 +205,9 @@ class Hud:
         # === ПРАВЫЙ ВЕРХНИЙ УГОЛ: ПАУЗА И ПАНЕЛЬ ПРЕДМЕТОВ ===
         esc_chip = pygame.Rect(w - 176, 14, 162, 34)
         draw_panel(surface, esc_chip, accent=(110, 135, 175), alpha=216, radius=17, brackets=False)
-        draw_text(surface, "Esc — пауза", esc_chip.center, 16, (210, 224, 245), bold=True, anchor="center", shadow=False)
+        pause_txt = f"{pause_label} — пауза"
+        draw_text(surface, pause_txt, esc_chip.center, _fit_font_size(pause_txt, esc_chip.width - 16, 16, 11),
+                  (210, 224, 245), bold=True, anchor="center", shadow=False)
 
         items = self._items_info(build, turret_count)
         tile_size = 44

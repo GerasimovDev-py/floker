@@ -137,6 +137,7 @@ class Player:
         sw: int | None = None,
         sh: int | None = None,
         mode: str | None = None,
+        keybinds=None,
     ) -> tuple[float, float]:
         """Выбирает вектор рывка по настройке `DASH_DIRECTION_MODE`."""
         mode = mode or DASH_DIRECTION_MODE
@@ -146,12 +147,16 @@ class Player:
             except pygame.error:
                 keys = None
 
-        kx = float(_key_down(keys, pygame.K_d) or _key_down(keys, pygame.K_RIGHT)) - float(
-            _key_down(keys, pygame.K_a) or _key_down(keys, pygame.K_LEFT)
-        )
-        ky = float(_key_down(keys, pygame.K_s) or _key_down(keys, pygame.K_DOWN)) - float(
-            _key_down(keys, pygame.K_w) or _key_down(keys, pygame.K_UP)
-        )
+        if keybinds is not None:
+            kx = float(keybinds.is_pressed("move_right", keys)) - float(keybinds.is_pressed("move_left", keys))
+            ky = float(keybinds.is_pressed("move_down", keys)) - float(keybinds.is_pressed("move_up", keys))
+        else:
+            kx = float(_key_down(keys, pygame.K_d) or _key_down(keys, pygame.K_RIGHT)) - float(
+                _key_down(keys, pygame.K_a) or _key_down(keys, pygame.K_LEFT)
+            )
+            ky = float(_key_down(keys, pygame.K_s) or _key_down(keys, pygame.K_DOWN)) - float(
+                _key_down(keys, pygame.K_w) or _key_down(keys, pygame.K_UP)
+            )
         cx, cy = self.rect.center
 
         def norm(vx: float, vy: float) -> tuple[float, float] | None:
@@ -181,11 +186,12 @@ class Player:
         sw: int | None = None,
         sh: int | None = None,
         mode: str | None = None,
+        keybinds=None,
     ) -> bool:
         """Запускает рывок, если перезарядка прошла. Возвращает True при успешном старте."""
         if self.is_dead or now < self.dash_cooldown_until:
             return False
-        dx, dy = self.compute_dash_direction(target, keys=keys, sw=sw, sh=sh, mode=mode)
+        dx, dy = self.compute_dash_direction(target, keys=keys, sw=sw, sh=sh, mode=mode, keybinds=keybinds)
         self.dash_dir_x, self.dash_dir_y = dx, dy
         self.dash_until = now + DASH_DURATION_MS
         self.dash_cooldown_until = now + self.dash_cooldown_ms()
@@ -197,7 +203,7 @@ class Player:
 
     # ---------- Движение и инерция ----------
 
-    def move(self, keys, dt_s: float = 1.0 / FPS, now_ms: float | None = None) -> None:
+    def move(self, keys, dt_s: float = 1.0 / FPS, now_ms: float | None = None, keybinds=None) -> None:
         now = pygame.time.get_ticks() if now_ms is None else now_ms
 
         # Если координаты rect были изменены извне (телепорт/тест/смена разрешения) — синхронизируемся
@@ -214,12 +220,16 @@ class Player:
             self.dash_ready_pulse_until = int(now) + 260
         self._prev_move_ms = now
 
-        dx = float(_key_down(keys, pygame.K_d) or _key_down(keys, pygame.K_RIGHT)) - float(
-            _key_down(keys, pygame.K_a) or _key_down(keys, pygame.K_LEFT)
-        )
-        dy = float(_key_down(keys, pygame.K_s) or _key_down(keys, pygame.K_DOWN)) - float(
-            _key_down(keys, pygame.K_w) or _key_down(keys, pygame.K_UP)
-        )
+        if keybinds is not None:
+            dx = float(keybinds.is_pressed("move_right", keys)) - float(keybinds.is_pressed("move_left", keys))
+            dy = float(keybinds.is_pressed("move_down", keys)) - float(keybinds.is_pressed("move_up", keys))
+        else:
+            dx = float(_key_down(keys, pygame.K_d) or _key_down(keys, pygame.K_RIGHT)) - float(
+                _key_down(keys, pygame.K_a) or _key_down(keys, pygame.K_LEFT)
+            )
+            dy = float(_key_down(keys, pygame.K_s) or _key_down(keys, pygame.K_DOWN)) - float(
+                _key_down(keys, pygame.K_w) or _key_down(keys, pygame.K_UP)
+            )
         target_vx = target_vy = 0.0
         if dx or dy:
             length = math.hypot(dx, dy)

@@ -25,6 +25,7 @@ from floker.constants import (
     FRIGATE_TURRET_DAMAGE,
     MAX_SQUAD_SOLDIERS,
     TURRET_DAMAGE,
+    UPGRADE_PRICES,
     TURRET_SHIP_DAMAGE,
 )
 from floker.entities import Asteroid, Base, BaseMissile, Bullet, EnemyFighter, EnemyFrigate, Player, Soldier, Turret
@@ -58,9 +59,9 @@ class FrigateTests(unittest.TestCase):
     def test_shield_and_hull_values_and_visual_hit_feedback(self) -> None:
         f = self._combat_frigate()
         self.assertEqual(f.shield, float(FRIGATE_SHIELD_MAX))
-        self.assertEqual(f.max_shield, 260)
+        self.assertEqual(f.max_shield, 390)
         self.assertEqual(f.hp, float(FRIGATE_HP_MAX))
-        self.assertEqual(f.max_hp, 580)
+        self.assertEqual(f.max_hp, 870)
 
         now = 10_000
         f.take_damage(30, now, (f.x - 55, f.y + 60))
@@ -176,7 +177,7 @@ class FrigateTests(unittest.TestCase):
         self.assertEqual(WaveManager.frigate_quota(1, 8), 1)
         self.assertEqual(WaveManager.frigate_quota(1, 9), 2)
         self.assertEqual(WaveManager.frigate_quota(1, 15), 5)
-        self.assertEqual(WaveManager.frigate_quota(2, 7), 1)
+        self.assertEqual(WaveManager.frigate_quota(2, 7), 0, "на планете 2 нет фрегатов уровня 1")
 
         w = WaveManager(level=1)
         w.wave = 7
@@ -329,7 +330,7 @@ class PlayerBaseSquadTests(unittest.TestCase):
 
         build = PlayerBuild()
         self.assertEqual(build.levels.get("squad"), 0)
-        self.assertEqual(get_upgrade_cost("squad", build), 34)
+        self.assertEqual(get_upgrade_cost("squad", build), UPGRADE_PRICES["squad"][0])
         self.assertTrue(is_upgrade_available("squad", build))
         build.levels["squad"] = MAX_SQUAD_SOLDIERS
         self.assertFalse(is_upgrade_available("squad", build))
@@ -410,7 +411,7 @@ class PlayerBaseSquadTests(unittest.TestCase):
 
         shop = UpgradeShopUI()
         for w, h in ((800, 600), (1280, 720), (1920, 1080)):
-            cards, reroll_r, _, _, _ = shop._layout(w, h)
+            cards, reroll_r, *_ = shop._layout(w, h)
             self.assertLess(cards[0].bottom, reroll_r.top)
             for rect in cards:
                 for key in UPGRADE_INFO:

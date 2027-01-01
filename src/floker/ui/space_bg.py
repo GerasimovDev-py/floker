@@ -17,6 +17,44 @@ class SpaceBackground:
         self._nebulas: list[tuple[pygame.Surface, float, float]] = []
         self._vignette: pygame.Surface | None = None
         self._last_tick = 0
+        self._theme_color: tuple[int, int, int] | None = None
+
+    def set_theme_color(self, color: tuple[int, int, int] | None) -> None:
+        """Задаёт цвет планеты для туманностей/фона боя (None — стандартный синий космос). Звёзды и слои не трогаются."""
+        color = tuple(int(max(0, min(255, c))) for c in color) if color is not None else None
+        if color == self._theme_color:
+            return
+        self._theme_color = color
+        w, h = self._size
+        if w > 0 and h > 0:
+            # Перестраиваем только туманности под новый цвет — звёзды и виньетка сохраняются как есть
+            self._rebuild_nebulas(w, h)
+
+    def _rebuild_nebulas(self, w: int, h: int) -> None:
+        glow_blue = make_glow_texture(220, (30, 65, 165))
+        glow_violet = make_glow_texture(220, (95, 30, 150))
+        glow_teal = make_glow_texture(200, (20, 95, 110))
+        nb_w, nb_h = max(360, w // 2), max(300, int(h * 0.62))
+        nb_vw, nb_vh = int(nb_w * 0.9), int(nb_h * 0.95)
+        nb_tw, nb_th = int(nb_w * 0.8), int(nb_h * 0.8)
+
+        if self._theme_color is None:
+            self._nebulas = [
+                (get_scaled_texture("glows/nebula_blue.png", nb_w, nb_h, alpha=False) or pygame.transform.smoothscale(glow_blue, (nb_w, nb_h)), 0.08, 0.22),
+                (get_scaled_texture("glows/nebula_violet.png", nb_vw, nb_vh, alpha=False) or pygame.transform.smoothscale(glow_violet, (nb_vw, nb_vh)), 0.62, 0.16),
+                (get_scaled_texture("glows/nebula_teal.png", nb_tw, nb_th, alpha=False) or pygame.transform.smoothscale(glow_teal, (nb_tw, nb_th)), 0.36, 0.58),
+            ]
+            return
+
+        r, g, b = self._theme_color
+        # Три оттенка одного цвета планеты (яркий, тёмный насыщенный, средний) — все туманности в цвет планеты
+        c1 = (min(255, round(r * 0.55)), min(255, round(g * 0.55)), min(255, round(b * 0.55)))
+        c2 = (min(255, round(r * 0.72 + 18)), min(255, round(g * 0.72 + 10)), min(255, round(b * 0.72)))
+        c3 = (min(255, round(r * 0.38)), min(255, round(g * 0.38)), min(255, round(b * 0.38)))
+        s1 = pygame.transform.smoothscale(make_glow_texture(220, c1), (nb_w, nb_h))
+        s2 = pygame.transform.smoothscale(make_glow_texture(220, c2), (nb_vw, nb_vh))
+        s3 = pygame.transform.smoothscale(make_glow_texture(220, c3), (nb_tw, nb_th))
+        self._nebulas = [(s1, 0.08, 0.22), (s2, 0.62, 0.16), (s3, 0.36, 0.58)]
 
     def _build(self, w: int, h: int) -> None:
         self._size = (w, h)
@@ -31,21 +69,8 @@ class SpaceBackground:
             stars = [{"x": rng.uniform(0, w), "y": rng.uniform(0, h), "speed": speed * rng.uniform(0.8, 1.25), "r": rad, "col": col, "phase": rng.uniform(0, 6.28)} for _ in range(count)]
             self._layers.append(stars)
 
-        # Крупные мягкие цветные туманности
-        glow_blue = make_glow_texture(220, (30, 65, 165))
-        glow_violet = make_glow_texture(220, (95, 30, 150))
-        glow_teal = make_glow_texture(200, (20, 95, 110))
-        nb_w, nb_h = max(360, w // 2), max(300, int(h * 0.62))
-        nb_vw, nb_vh = int(nb_w * 0.9), int(nb_h * 0.95)
-        nb_tw, nb_th = int(nb_w * 0.8), int(nb_h * 0.8)
-        s_blue = get_scaled_texture("glows/nebula_blue.png", nb_w, nb_h, alpha=False)
-        s_vio = get_scaled_texture("glows/nebula_violet.png", nb_vw, nb_vh, alpha=False)
-        s_teal = get_scaled_texture("glows/nebula_teal.png", nb_tw, nb_th, alpha=False)
-        self._nebulas = [
-            (s_blue or pygame.transform.smoothscale(glow_blue, (nb_w, nb_h)), 0.08, 0.22),
-            (s_vio or pygame.transform.smoothscale(glow_violet, (nb_vw, nb_vh)), 0.62, 0.16),
-            (s_teal or pygame.transform.smoothscale(glow_teal, (nb_tw, nb_th)), 0.36, 0.58),
-        ]
+        # Крупные мягкие цветные туманности (в зависимости от выбранной планеты)
+        self._rebuild_nebulas(w, h)
 
         # Виньетка по краям экрана (затемнение углов для глубины)
         vig = pygame.Surface((w, h), pygame.SRCALPHA)
@@ -65,11 +90,19 @@ class SpaceBackground:
         self._last_tick = now
         dt = min(0.05, max(0.0, dt))
 
-        # Глубокий космический фон (вертикальный градиент от тёмно-синего к почти чёрному)
+        # Глубокий космический фон: тёмный градиент, подкрашенный цветом выбранной планеты (если задан)
         surface.fill((5, 8, 20))
+        th = self._theme_color
         for y in range(0, h, 8):
             t = y / h
             col = (round(10 - 5 * t), round(15 - 8 * t), round(32 - 14 * t))
+            if th is not None:
+                k = 0.16 * (1.0 - 0.45 * t)
+                col = (
+                    min(255, round(col[0] + th[0] * k)),
+                    min(255, round(col[1] + th[1] * k)),
+                    min(255, round(col[2] + th[2] * k)),
+                )
             pygame.draw.rect(surface, col, (0, y, w, min(8, h - y)))
 
         for glow_surf, rx, ry in self._nebulas:

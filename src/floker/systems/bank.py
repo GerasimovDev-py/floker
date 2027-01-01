@@ -9,6 +9,7 @@ import pygame
 
 from ..constants import DIFFICULTIES, HEIGHT, MAX_STATION_UPGRADE_LEVEL, RESOLUTIONS, TOTAL_LEVELS, WIDTH
 from ..paths import default_save_path
+from .keybinds import clean_keybinds
 from .progression import STATION_UPGRADES, is_station_upgrade_unlocked, station_upgrade_cost, xp_to_next
 
 
@@ -102,21 +103,31 @@ class BankStorage:
             cleaned_stats[key] = max(0, min(MAX_STATION_UPGRADE_LEVEL, sl))
         data["stat_levels"] = cleaned_stats
 
+        # Пользовательские назначения клавиш (Назначение клавиш)
+        data["keybinds"] = clean_keybinds(data.get("keybinds"))
+
         self._xp_last_save_ms = 0
         self._data = data
         return self.bank
 
     @staticmethod
-    def _clean_settings(raw: dict) -> dict[str, int]:
+    def _clean_settings(raw: dict) -> dict:
         default_res = RESOLUTIONS.index((WIDTH, HEIGHT)) if (WIDTH, HEIGHT) in RESOLUTIONS else 0
-        defaults: dict[str, int] = {
+        defaults: dict = {
             "resolution_index": default_res,
             "sfx_volume": 70,
             "music_volume": 50,
+            "fullscreen": False,
         }
-        cleaned: dict[str, int] = {}
+        cleaned: dict = {}
         for key, default in defaults.items():
             value = raw.get(key, default)
+            if key == "fullscreen":
+                if isinstance(value, str):
+                    cleaned[key] = value.strip().lower() in ("1", "true", "yes", "on")
+                else:
+                    cleaned[key] = bool(value)
+                continue
             try:
                 ivalue = int(value)
             except (ValueError, TypeError):
@@ -214,6 +225,14 @@ class BankStorage:
 
     # ---------- Улучшения Космической станции ----------
 
+    def get_keybinds(self) -> dict[str, list[int]]:
+        return {a: list(keys) for a, keys in clean_keybinds(self._data.get("keybinds")).items()}
+
+    def save_keybinds(self, mapping: dict[str, list[int]]) -> None:
+        """Сохраняет назначения клавиш в профиль с валидацией значений."""
+        self._data["keybinds"] = clean_keybinds(mapping)
+        self.save()
+
     def get_stat_levels(self) -> dict[str, int]:
         raw = self._data.get("stat_levels", {})
         return {key: int(raw.get(key, 0)) for key in STATION_UPGRADES}
@@ -233,7 +252,8 @@ class BankStorage:
         cost = station_upgrade_cost(stat_id, stat_lvl, player_lvl)
         if not is_station_upgrade_unlocked(stat_id, player_lvl):
             return "locked", cost
-        if stat_lvl >= MAX_STATION_UPGRADE_LEVEL:
+        max_lvl = STATION_UPGRADES[stat_id].get("max_level", MAX_STATION_UPGRADE_LEVEL)
+        if stat_lvl >= max_lvl:
             return "max", cost
         if self.bank < cost:
             return "poor", cost
@@ -244,7 +264,7 @@ class BankStorage:
         self.save()
         return "ok", cost
 
-    def get_settings(self) -> dict[str, int]:
+    def get_settings(self) -> dict:
         return self._clean_settings(self._data.get("settings", {}))
 
     def update_settings(
@@ -253,6 +273,7 @@ class BankStorage:
         resolution_index: int | None = None,
         sfx_volume: int | None = None,
         music_volume: int | None = None,
+        fullscreen: bool | None = None,
     ) -> None:
         """Обновляет переданные настройки и сохраняет профиль вместе с банком и сложностью."""
         merged = self.get_settings()
@@ -260,6 +281,7 @@ class BankStorage:
             "resolution_index": resolution_index,
             "sfx_volume": sfx_volume,
             "music_volume": music_volume,
+            "fullscreen": fullscreen,
         }
         merged.update({k: v for k, v in updates.items() if v is not None})
         self._data["settings"] = self._clean_settings(merged)

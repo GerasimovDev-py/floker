@@ -65,6 +65,7 @@ class EnemyFrigate:
     """Тяжёлый фрегат (с 10-й волны): усиленный энергощит, 2 следящие турели и ракетные шахты по базе."""
 
     is_frigate = True
+    VISIBLE_ENGAGE_Y = 56.0  # корпус фрегата уже появился на экране и виден игроку
     HITBOX_SIZE = (90, 74)
     MOUNT_OFFSETS = ((-30.0, 2.0), (30.0, 2.0))
     SHIELD_RX = 80
@@ -112,6 +113,7 @@ class EnemyFrigate:
         self.lead_factor = {"easy": 0.72, "normal": 0.86, "hard": 0.96}.get(difficulty, 0.86)
         self.turret_angles = [math.pi / 2, math.pi / 2]
         self.turret_next_shot = [0, 0]
+        self._turrets_engaged = False
         self.turret_flash_until = [0, 0]
 
         self.missile_phase = False
@@ -232,6 +234,10 @@ class EnemyFrigate:
         y_max = max(y_min + 42.0, sh * 0.35)
         return y_min, min(y_max, sh * 0.40)
 
+    def can_engage(self) -> bool:
+        """Фрегат появился на экране и виден игроку — турели сразу открывают огонь, не дожидаясь подлёта к центру."""
+        return self.state == "combat" or self.y >= self.VISIBLE_ENGAGE_Y
+
     def _mount_world(self, index: int) -> tuple[float, float]:
         lx, ly = self.MOUNT_OFFSETS[index]
         return self._hull_point(lx, ly)
@@ -275,8 +281,6 @@ class EnemyFrigate:
             if dist < 42.0:
                 self.state = "combat"
                 self.combat_age = 0.0
-                # После выхода на позицию — короткая задержка, затем очереди двух турелей в шахматном порядке
-                self.turret_next_shot = [now + 650, now + 650 + self.turret_interval_ms // 2]
             else:
                 desired_speed = min(205.0, max(80.0, dist * 2.2))
                 des_vx, des_vy = dx / dist * desired_speed, dy / dist * desired_speed
@@ -322,7 +326,12 @@ class EnemyFrigate:
             hull_target_angle = math.pi / 2 - max(-0.26, min(0.26, self.vx * 0.0016))
             self.angle = _rotate_towards(self.angle, hull_target_angle, 2.0 * dt_s)
 
-            # Две независимые бортовые турели: дула следят за траекторией игрока и стреляют очень быстро
+        # Две независимые бортовые турели стреляют сразу, как только фрегат виден на экране (даже на подлёте)
+        if self.can_engage():
+            if not self._turrets_engaged:
+                self._turrets_engaged = True
+                if self.turret_next_shot == [0, 0]:
+                    self.turret_next_shot = [now + 200, now + 200 + self.turret_interval_ms // 2]
             for i in range(2):
                 mx, my = self._mount_world(i)
                 aim_x, aim_y = self._predict_player_point(mx, my, player, sw, sh)
@@ -348,7 +357,7 @@ class EnemyFrigate:
         self._check_missile_phase(now)
         if (
             self.missile_phase
-            and self.state == "combat"
+            and self.can_engage()
             and missiles_out is not None
             and now >= self.next_missile_at
         ):
@@ -421,7 +430,7 @@ class EnemyFrigate:
             trot = pygame.transform.rotozoom(turret_base, -math.degrees(ta) - 90, 1.0)
             surface.blit(trot, trot.get_rect(center=(round(mx), round(my))))
             remain = self.turret_next_shot[i] - now
-            if 0 <= remain <= 70 and self.state == "combat":
+            if 0 <= remain <= 70 and self.can_engage():
                 gx, gy = mx + math.cos(ta) * 20, my + math.sin(ta) * 20
                 if not blit_anim_frame(surface, "enemy_charge", 1, (gx, gy), scale=0.35, additive=True):
                     pygame.draw.circle(surface, (255, 90, 105), (round(gx), round(gy)), 3)

@@ -66,10 +66,11 @@ class CompletionRewardTests(unittest.TestCase):
                 px, py = g.galaxy_map._positions(1280, 720)[0]
                 with mock.patch("pygame.time.get_ticks", return_value=10_000):
                     g.galaxy_map.draw(g.screen, g.bank_storage.bank)
-                ring_a = g.screen.get_at((px, py - (r + 6)))
+                rb_ring = (g.galaxy_map._planet_body_r[0] if g.galaxy_map._planet_body_r else r) + 6
+                ring_a = g.screen.get_at((px, py - rb_ring))
                 with mock.patch("pygame.time.get_ticks", return_value=10_350):
                     g.galaxy_map.draw(g.screen, g.bank_storage.bank)
-                ring_b = g.screen.get_at((px, py - (r + 6)))
+                ring_b = g.screen.get_at((px, py - rb_ring))
                 self.assertEqual(ring_a, ring_b)
             finally:
                 g.audio.pause_music()

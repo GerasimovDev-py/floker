@@ -15,7 +15,14 @@ from ..constants import (
     BOSS_FIELD_RX,
     BOSS_FIELD_RY,
     BOSS_HITBOX_SIZE,
+    BOSS_HOMING_FIRST_DELAY_MS,
+    BOSS_HOMING_INTERVAL_MS,
+    BOSS_HOMING_LAUNCH_BATCH,
+    BOSS_HOMING_LAUNCH_STEP_MS,
+    BOSS_HOMING_MISSILE_COUNT,
+    BOSS_MISSILE_LOCK_MS,
     BOSS_MAX_HP,
+    FPS,
     BOSS_SPRITE_H,
     BOSS_SPRITE_W,
     BOSS_TARGET_Y_FRAC,
@@ -29,6 +36,7 @@ from ..constants import (
 from ..sprites import get_frigate_turret_sprite
 from ..textures import blit_anim_frame, get_texture
 from .enemy import EnemyBullet
+from .missile import HomingMissile
 
 _BOSS_HULL_CACHE: pygame.Surface | None = None
 _TURRET_SCALED_CACHE: pygame.Surface | None = None
@@ -41,6 +49,22 @@ def _wrap_angle(angle: float) -> float:
 def _rotate_towards(current: float, target: float, max_step: float) -> float:
     diff = _wrap_angle(target - current)
     return _wrap_angle(current + max(-max_step, min(max_step, diff)))
+
+
+def _intercept_time(rx: float, ry: float, vx: float, vy: float, speed: float) -> float:
+    """Точное время перехвата движущейся цели снарядом заданной скорости (квадратное уравнение)."""
+    a = vx * vx + vy * vy - speed * speed
+    b = 2.0 * (rx * vx + ry * vy)
+    c = rx * rx + ry * ry
+    if abs(a) < 1e-4:
+        return max(0.0, -c / b) if b < -1e-4 else 0.0
+    disc = b * b - 4.0 * a * c
+    if disc < 0.0:
+        return math.hypot(rx, ry) / max(1.0, speed)
+    root = math.sqrt(disc)
+    t1, t2 = (-b - root) / (2.0 * a), (-b + root) / (2.0 * a)
+    positives = [t for t in (t1, t2) if t >= 0.0]
+    return min(positives) if positives else 0.0
 
 
 def _get_boss_hull() -> pygame.Surface:
@@ -104,6 +128,7 @@ class EnemyDreadnought:
     is_frigate = False
     MOUNT_OFFSETS = ((-60.0, -48.0), (-66.0, 2.0), (-58.0, 52.0), (60.0, -48.0), (66.0, 2.0), (58.0, 52.0))
     NOZZLE_OFFSETS = ((-26.0, 109.0), (-10.0, 109.0), (10.0, 109.0), (26.0, 109.0))
+    HOMING_BAY_OFFSETS = ((-76.0, -62.0), (76.0, -62.0), (-84.0, -12.0), (84.0, -12.0), (-72.0, 38.0), (72.0, 38.0))
     SHIELD_RX = BOSS_FIELD_RX
 
     def __init__(self, x: float, sw: int, sh: int) -> None:
@@ -143,6 +168,16 @@ class EnemyDreadnought:
         self.credit_reward = 150
         self.drone_respawn_at = 0  # момент времени (мс) вылета новой пары дронов после снятия поля
 
+        # Атака самонаводящимися ракетами: idle -> locking (метка + звук) -> launching (рой ракет на игрока)
+        self.missile_attack_state = "idle"
+        self.missile_lock_started_at = 0
+        self.missile_lock_until = 0
+        self.next_missile_attack_at = 0
+        self.missiles_left_to_launch = 0
+        self.next_missile_launch_at = 0
+        self.homing_launch_index = 0
+        self.pending_homing_missiles: list[HomingMissile] = []
+
     # ---------- Свойства поля и геометрия ----------
 
     @property
@@ -153,6 +188,24 @@ class EnemyDreadnought:
     @property
     def drones_left(self) -> int:
         return sum(1 for d in self.drones if d.alive and d.hp > 0)
+
+    @property
+    def missile_lock_active(self) -> bool:
+        """Идёт ли сейчас фаза захвата цели под ракеты самонаведения (на игроке видна метка)."""
+        return self.missile_attack_state == "locking"
+
+    def missile_lock_ratio(self, now: int) -> float:
+        """Прогресс захвата цели от 0 до 1."""
+        if self.missile_attack_state != "locking":
+            return 1.0 if self.missile_attack_state == "launching" else 0.0
+        span = max(1, self.missile_lock_until - self.missile_lock_started_at)
+        return max(0.0, min(1.0, (now - self.missile_lock_started_at) / span))
+
+    def drain_homing_missiles(self) -> list[HomingMissile]:
+        """Забирает ракеты самонаведения, выпущенные боссом с прошлого забора."""
+        out = self.pending_homing_missiles
+        self.pending_homing_missiles = []
+        return out
 
     def _local_to_world(self, lx: float, ly: float) -> tuple[float, float]:
         """Как у фрегата: lx — вбок вдоль корпуса, отрицательный ly — к носу."""
@@ -245,7 +298,10 @@ class EnemyDreadnought:
         self.y = self.target_y
         self.combat_age = 0.0
         self._deploy_progress = 1.0
-        self.next_turret_shot = now + 900
+        self.next_turret_shot = now + 450
+        self.missile_attack_state = "idle"
+        self.pending_homing_missiles.clear()
+        self.next_missile_attack_at = now + BOSS_HOMING_FIRST_DELAY_MS
         self.rect.center = (round(self.x), round(self.y))
         for i, d in enumerate(self.drones):
             if d.alive:
@@ -261,6 +317,13 @@ class EnemyDreadnought:
             self.field_break_until += delta_ms
         if self.drone_respawn_at:
             self.drone_respawn_at += delta_ms
+        if self.next_missile_attack_at:
+            self.next_missile_attack_at += delta_ms
+        if self.missile_attack_state == "locking":
+            self.missile_lock_started_at += delta_ms
+            self.missile_lock_until += delta_ms
+        if self.next_missile_launch_at:
+            self.next_missile_launch_at += delta_ms
         if self._last_update_ms is not None:
             self._last_update_ms += delta_ms
 
@@ -290,14 +353,10 @@ class EnemyDreadnought:
         bullet_px_s: float,
         mount_pos: tuple[float, float] | None = None,
     ) -> float:
-        """Угол наведения с двухпроходным упреждением скорости цели (точка перехвата снаряда)."""
+        """Точный угол наведения с аналитическим упреждением скорости цели (точка перехвата снаряда)."""
         mx, my = mount_pos if mount_pos is not None else self.turret_world(index)
         speed = max(1.0, bullet_px_s)
-        t_lead = min(1.2, math.hypot(px - mx, py - my) / speed)
-        for _ in range(2):
-            aim_x = px + vx * t_lead
-            aim_y = py + vy * t_lead
-            t_lead = min(1.2, math.hypot(aim_x - mx, aim_y - my) / speed)
+        t_lead = max(0.0, min(1.5, _intercept_time(px - mx, py - my, vx, vy, speed)))
         aim_x = px + vx * t_lead
         aim_y = py + vy * t_lead
         return math.atan2(aim_y - my, aim_x - mx)
@@ -310,7 +369,7 @@ class EnemyDreadnought:
         self._last_update_ms = now
         self.age_s += dt_s
         self.combat_age += dt_s
-        self._deploy_progress = min(1.0, self._deploy_progress + dt_s * 1.6)
+        self._deploy_progress = min(1.0, self._deploy_progress + dt_s * 2.2)
 
         # Через заданное время после уничтожения предыдущей пары выпускаем новых дронов из линкора
         if not self.field_active and self.drone_respawn_at and now >= self.drone_respawn_at and self.hp > 0:
@@ -345,12 +404,15 @@ class EnemyDreadnought:
             d.rect.center = (round(d.x), round(d.y))
 
         # Наведение всех 6 турелей с полным баллистическим упреждением движения цели
-        bullet_px_s = BOSS_TURRET_BULLET_SPEED * 75.0
+        bullet_px_s = BOSS_TURRET_BULLET_SPEED * FPS
         px, py = player.rect.center
         for i in range(6):
             mx, my = self.turret_world(i)
             des_ang = self._turret_desired_angle(i, px, py, player.vx, player.vy, bullet_px_s, (mx, my))
             self.turret_angles[i] = _rotate_towards(self.turret_angles[i], des_ang, BOSS_TURRET_TURN_SPEED * dt_s)
+
+        # Спецатака линкора: захват цели под ракеты самонаведения и пуск роя ракет за игроком
+        self._update_homing_attack(now, player)
 
         # Почерёдная стрельба турель за турелью (0 -> 1 -> 2 -> 3 -> 4 -> 5 -> 0)
         shots: list[EnemyBullet] = []
@@ -359,13 +421,13 @@ class EnemyDreadnought:
             mx, my = self.turret_world(i)
             ta = self.turret_angles[i]
             des_ang = self._turret_desired_angle(i, px, py, player.vx, player.vy, bullet_px_s, (mx, my))
-            # Стреляем только когда ствол действительно доведён на точку упреждения (порог ~10°, не 31°)
+            # Повышенная точность: стреляем строго в точку перехвата и только при мелкой ошибке доводки (~3.4°)
             err = abs(_wrap_angle(des_ang - ta))
-            if err < 0.18:
-                jitter = 0.012 * math.sin(self.age_s * 31.0 + i * 2.1)
-                a = ta + jitter
-                bx = mx + math.cos(ta) * 25.0
-                by = my + math.sin(ta) * 25.0
+            if err < 0.06:
+                jitter = 0.0025 * math.sin(self.age_s * 31.0 + i * 2.1)
+                a = des_ang + jitter
+                bx = mx + math.cos(a) * 25.0
+                by = my + math.sin(a) * 25.0
                 shots.append(EnemyBullet(bx, by, (math.cos(a), math.sin(a)),
                                          damage=BOSS_TURRET_DAMAGE, speed=BOSS_TURRET_BULLET_SPEED))
                 self.turret_flash_until[i] = now + 60
@@ -375,6 +437,39 @@ class EnemyDreadnought:
                 # Турель ещё доворачивается — короткая проверка и стреляем именно ей (очерёдность сохраняется)
                 self.next_turret_shot = now + 25
         return shots
+
+    def _update_homing_attack(self, now: int, player) -> None:
+        """Машина состояний роя ракет: наведение (метка на игроке + звук), затем серийный пуск ракет."""
+        if self.hp <= 0:
+            return
+        if self.missile_attack_state == "idle":
+            if self.next_missile_attack_at and now >= self.next_missile_attack_at:
+                self.missile_attack_state = "locking"
+                self.missile_lock_started_at = now
+                self.missile_lock_until = now + BOSS_MISSILE_LOCK_MS
+        elif self.missile_attack_state == "locking":
+            if now >= self.missile_lock_until:
+                self.missile_attack_state = "launching"
+                self.missiles_left_to_launch = BOSS_HOMING_MISSILE_COUNT
+                self.next_missile_launch_at = now
+        elif self.missile_attack_state == "launching":
+            if now >= self.next_missile_launch_at and self.missiles_left_to_launch > 0:
+                batch = min(BOSS_HOMING_LAUNCH_BATCH, self.missiles_left_to_launch)
+                for _ in range(batch):
+                    lx, ly = self.HOMING_BAY_OFFSETS[self.homing_launch_index % len(self.HOMING_BAY_OFFSETS)]
+                    bx, by = self._local_to_world(lx, ly)
+                    aim = math.atan2(player.rect.centery - by, player.rect.centerx - bx)
+                    # Веерный старт из шахт с последующим доворотом строго на игрока
+                    fan = ((self.homing_launch_index % 6) - 2.5) * 0.24
+                    self.homing_launch_index += 1
+                    self.pending_homing_missiles.append(
+                        HomingMissile(bx, by, aim + fan)
+                    )
+                self.missiles_left_to_launch -= batch
+                self.next_missile_launch_at = now + BOSS_HOMING_LAUNCH_STEP_MS
+                if self.missiles_left_to_launch <= 0:
+                    self.missile_attack_state = "idle"
+                    self.next_missile_attack_at = now + BOSS_HOMING_INTERVAL_MS
 
     # ---------- Отрисовка ----------
 

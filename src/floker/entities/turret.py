@@ -9,11 +9,13 @@ from ..constants import (
     TURRET_AIM_TOLERANCE,
     TURRET_DAMAGE,
     TURRET_FIRE_INTERVAL_MS,
-    TURRET_MAX_RANGE,
+    TURRET_RANGE_SCREEN_FRACTION,
     TURRET_MIN_RANGE,
     TURRET_SHIP_DAMAGE,
     TURRET_SHIP_HIT_CHANCE,
     TURRET_SHIP_INTERVAL_MS,
+    TURRET_SHIP_LOCK_MS,
+    TURRET_SHIP_TURN_SPEED,
     TURRET_TURN_SPEED,
 )
 from ..sprites import make_glow_texture
@@ -119,8 +121,15 @@ def get_pivot_position(x: int, base_top: int) -> tuple[int, int]:
     return (x, base_top - _PIVOT_Y_OFFSET)
 
 
+def _max_turret_range() -> float:
+    """Радиус наведения турели — половина ширины текущего экрана (не вся карта)."""
+    disp = pygame.display.get_surface()
+    sw = disp.get_width() if disp else 1920
+    return sw * TURRET_RANGE_SCREEN_FRACTION
+
+
 class Turret:
-    """Тяжёлая турель на фундаменте: всегда сбивает астероиды, по кораблям — 50% попаданий."""
+    """Тяжёлая турель на фундаменте: 100% уничтожает астероиды в радиусе половины экрана, по кораблям наводится долго."""
 
     def __init__(self, slot_index: int, rng: random.Random | None = None) -> None:
         self.slot_index = slot_index
@@ -141,6 +150,8 @@ class Turret:
         self.shots_missed = 0
         self._interval = TURRET_FIRE_INTERVAL_MS
         self._last_update_ms: int | None = None
+        self._ship_track_id: int | None = None
+        self._ship_lock_ms: float = 0.0
 
     @property
     def interval(self) -> int:
@@ -173,12 +184,14 @@ class Turret:
         best_is_ship = False
         best_dist = float("inf")
 
-        # Турель в первую очередь надёжно сбивает астероиды в зоне досягаемости
+        max_range = _max_turret_range()
+
+        # Турель в первую очередь надёжно сбивает астероиды в радиусе половины экрана
         for a in asteroids:
             if a.hp <= 0:
                 continue
             dist = math.hypot(a.rect.centerx - ox, a.rect.centery - oy)
-            if TURRET_MIN_RANGE <= dist <= TURRET_MAX_RANGE and dist < best_dist:
+            if TURRET_MIN_RANGE <= dist <= max_range and dist < best_dist:
                 best_dist = dist
                 best = a
                 best_is_ship = False
@@ -189,7 +202,7 @@ class Turret:
                 if getattr(e, "hp", 0) <= 0:
                     continue
                 dist = math.hypot(e.rect.centerx - ox, e.rect.centery - oy)
-                if TURRET_MIN_RANGE <= dist <= TURRET_MAX_RANGE and dist < best_dist:
+                if TURRET_MIN_RANGE <= dist <= max_range and dist < best_dist:
                     best_dist = dist
                     best = e
                     best_is_ship = True
@@ -197,7 +210,8 @@ class Turret:
         if best is not None:
             self.target_is_ship = best_is_ship
         self._interval = TURRET_SHIP_INTERVAL_MS if best_is_ship else TURRET_FIRE_INTERVAL_MS
-        turn_step = TURRET_TURN_SPEED * (1.35 if best_is_ship else 1.0) * dt_s
+        turn_speed = TURRET_SHIP_TURN_SPEED if best_is_ship else TURRET_TURN_SPEED
+        turn_step = turn_speed * dt_s
         self.locked = False
 
         if best is not None:
@@ -205,7 +219,24 @@ class Turret:
             self.target_angle = math.atan2(best.rect.centery - oy, best.rect.centerx - ox)
             self.angle = _rotate_towards(self.angle, self.target_angle, turn_step)
             aim_error = abs(_wrap_angle(self.target_angle - self.angle))
-            self.locked = aim_error <= TURRET_AIM_TOLERANCE
+
+            if best_is_ship:
+                # По кораблям наводятся долго: медленный доворот ствола и обязательное удержание цели в прицеле
+                if self._ship_track_id != id(best):
+                    self._ship_track_id = id(best)
+                    self._ship_lock_ms = 0.0
+                if aim_error <= TURRET_AIM_TOLERANCE:
+                    self._ship_lock_ms += dt_s * 1000.0
+                else:
+                    self._ship_lock_ms = max(0.0, self._ship_lock_ms - dt_s * 2000.0)
+                self.locked = (
+                    aim_error <= TURRET_AIM_TOLERANCE
+                    and self._ship_lock_ms >= TURRET_SHIP_LOCK_MS
+                )
+            else:
+                self._ship_track_id = None
+                self._ship_lock_ms = 0.0
+                self.locked = aim_error <= TURRET_AIM_TOLERANCE
 
             if self.locked and now - self.last_shot >= self.interval:
                 self.last_shot = now
@@ -243,14 +274,16 @@ class Turret:
                     best.take_damage(TURRET_SHIP_DAMAGE, now, self.beam_end)
                     return best
 
-                # По астероидам — гарантированное попадание: турель всегда сбивает камни
+                # По астероидам — 100% попадание и гарантированное уничтожение одним выстрелом
                 self.beam_was_miss = False
                 self.beam_end = best.rect.center
                 self.shots_hit += 1
-                best.hp -= TURRET_DAMAGE
+                best.hp -= max(TURRET_DAMAGE, best.hp)
                 return best
         else:
             self.target_pos = None
+            self._ship_track_id = None
+            self._ship_lock_ms = 0.0
             self.angle = _rotate_towards(self.angle, -math.pi / 2, turn_step * 0.7)
         return None
 
@@ -292,6 +325,14 @@ class Turret:
             else:
                 sight_col = (125, 96, 52) if self.locked else (56, 44, 32)
             pygame.draw.line(surface, sight_col, muzzle, self.target_pos, 1)
+
+            # Индикатор длительного захвата цели по кораблю — видно, что турель ещё наводится
+            if self.target_is_ship and not self.locked and self._ship_track_id is not None:
+                tx, ty = self.target_pos
+                bar_w = 34
+                ratio = min(1.0, self._ship_lock_ms / max(1, TURRET_SHIP_LOCK_MS))
+                pygame.draw.rect(surface, (16, 22, 34), (tx - bar_w // 2 - 1, ty - 36, bar_w + 2, 6), border_radius=3)
+                pygame.draw.rect(surface, (255, 195, 80), (tx - bar_w // 2, ty - 35, max(2, round(bar_w * ratio)), 4), border_radius=2)
 
             if self.locked:
                 tx, ty = self.target_pos

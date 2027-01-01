@@ -1,4 +1,4 @@
-"""Боец «Оперативной группы»: патрулирует фундамент базы и сбивает астероиды."""
+"""Боец «Оперативной группы»: патрулирует фундамент базы и стреляет по астероидам и кораблям врага."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import pygame
 
 from ..constants import (
     BULLET_SPEED,
+    FPS,
     SOLDIER_BULLET_DAMAGE,
     SOLDIER_BULLET_SPEED_MULT,
     SOLDIER_FIRE_INTERVAL_MS,
@@ -132,7 +133,14 @@ class Soldier:
         self.patrol_target_x = max(lo, min(hi, target))
         self.next_patrol_at = now + self.rng.randint(4200, 7800)
 
-    def update(self, now: int, sw: int, deck_top: int, asteroids: list[Asteroid]) -> Bullet | None:
+    def update(
+        self,
+        now: int,
+        sw: int,
+        deck_top: int,
+        asteroids: list[Asteroid],
+        enemies: list | None = None,
+    ) -> Bullet | None:
         if self._last_update_ms is None:
             dt_s = 1.0 / 75.0
         else:
@@ -161,16 +169,29 @@ class Soldier:
         self.walk_phase = (self.walk_phase + moved_px / max(1.0, stride_px)) % 1.0
         center_y = self._center_y(deck_top)
 
-        # Цель — астероид, ближайший к падению на базу из доступных
-        best: Asteroid | None = None
-        best_y = -10**9
+        # Цели — астероиды и вражеские корабли в радиусе обстрела. Астероиды у самой базы в приоритете,
+        # в остальных случаях бойцы охотно ведут огонь по кораблям противника.
+        best = None
+        best_score = -10**9
         for a in asteroids:
             if a.rect.centery > deck_top - 12:
                 continue
             dist = math.hypot(a.rect.centerx - self.x, a.rect.centery - center_y)
-            if dist <= SOLDIER_RANGE and a.rect.centery > best_y:
-                best_y = a.rect.centery
+            if dist <= SOLDIER_RANGE and a.rect.centery > best_score:
+                best_score = float(a.rect.centery)
                 best = a
+
+        for e in (enemies or []):
+            if getattr(e, "hp", 1) <= 0 or getattr(e, "alive", True) is False:
+                continue
+            ecx, ecy = e.rect.center
+            if ecy > deck_top - 20:
+                continue
+            dist = math.hypot(ecx - self.x, ecy - center_y)
+            score = ecy + 110.0
+            if dist <= SOLDIER_RANGE and score > best_score:
+                best_score = score
+                best = e
 
         bullet_speed = BULLET_SPEED * SOLDIER_BULLET_SPEED_MULT
         if best is not None:
@@ -179,9 +200,16 @@ class Soldier:
             hx = self.x + (-self.HAND_DX if self.facing_left else self.HAND_DX)
             hy = center_y + self.HAND_DY
             rx, ry = best.rect.centerx - hx, best.rect.centery - hy
-            t_hit = max(0.0, min(90.0, _intercept_t(rx, ry, 0.0, best.speed, bullet_speed)))
-            pred_x = best.rect.centerx
-            pred_y = best.rect.centery + best.speed * t_hit
+            if hasattr(best, "speed"):
+                # Астероид падает вертикально, его скорость задана в px/кадр
+                tvx, tvy = 0.0, float(best.speed)
+            else:
+                # Корабли хранят скорость в px/с — переводим в px/кадр для расчёта упреждения
+                tvx = float(getattr(best, "vx", 0.0)) / FPS
+                tvy = float(getattr(best, "vy", 0.0)) / FPS
+            t_hit = max(0.0, min(90.0, _intercept_t(rx, ry, tvx, tvy, bullet_speed)))
+            pred_x = best.rect.centerx + tvx * t_hit
+            pred_y = best.rect.centery + tvy * t_hit
             aim = math.atan2(pred_y - hy, pred_x - hx)
             self.aim_angle = aim
             # Дуло смотрит точно вдоль расчётного вектора выстрела, без отдельной вертикальной линии

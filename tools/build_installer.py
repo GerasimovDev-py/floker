@@ -5,7 +5,7 @@
 Шаги:
 1. Генерирует иконку `assets/icon.ico` и `assets/icon_256.png` (если нужно).
 2. Собирает оконное приложение PyInstaller (`dist/Floker/Floker.exe`, без консоли, с иконкой и ресурсами).
-3. Собирает установочный файл Inno Setup (`installer_output/FlokerSetup_1.0.0.exe`).
+3. Собирает установочный файл Inno Setup (`installer_output/FlokerSetup_<версия>.exe`, версия берётся из `installer/floker_setup.iss`).
 
 Перед сборкой можно пропустить Inno Setup флагом `--only-app` (соберёт только папку dist/Floker).
 """
@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import shutil
 import subprocess
 import sys
@@ -77,9 +78,30 @@ def build_setup() -> Path | None:
     if iscc is None:
         print("ВНИМАНИЕ: ISCC.exe не найден. Установите Inno Setup 6 и повторите сборку установщика.")
         return None
-    print("[2/3] Сборка мастера установки FlokerSetup через Inno Setup...")
-    subprocess.run([str(iscc), str(ISS_PATH)], cwd=str(ROOT), check=True)
-    out = ROOT / "installer_output" / "FlokerSetup_1.0.0.exe"
+    m = re.search(r'#define\s+MyAppVersion\s+"([^"]+)"', ISS_PATH.read_text(encoding="utf-8"))
+    if not m:
+        raise RuntimeError(f"Не удалось прочитать MyAppVersion из {ISS_PATH}")
+    version = m.group(1)
+
+    print(f"[2/3] Сборка мастера установки FlokerSetup {version} через Inno Setup...")
+    # Антивирус иногда на долю секунды блокирует свежесозданный Setup.exe (EndUpdateResource failed) —
+    # при такой ошибке повторяем компиляцию до 3 раз с короткой паузой.
+    import time
+
+    last_error: subprocess.CalledProcessError | None = None
+    for attempt in range(3):
+        try:
+            subprocess.run([str(iscc), str(ISS_PATH)], cwd=str(ROOT), check=True)
+            last_error = None
+            break
+        except subprocess.CalledProcessError as exc:
+            last_error = exc
+            if attempt < 2:
+                print(f"  Inno Setup вернул ошибку (попытка {attempt + 1}/3) — повтор через 3 с...")
+                time.sleep(3)
+    if last_error is not None:
+        raise last_error
+    out = ROOT / "installer_output" / f"FlokerSetup_{version}.exe"
     if not out.exists():
         raise RuntimeError(f"Inno Setup не создал ожидаемый файл {out}")
     print(f"[3/3] Установщик готов: {out} ({out.stat().st_size / (1024 * 1024):.1f} МБ)")

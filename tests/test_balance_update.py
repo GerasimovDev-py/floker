@@ -130,7 +130,7 @@ class SoldierWeaponAndSoundTests(unittest.TestCase):
     def test_soldier_rifle_aligned_and_strong_anti_asteroid_fire(self) -> None:
         self.assertLess(SOLDIER_FIRE_INTERVAL_MS, 330, "оперативная группа стреляет часто")
         self.assertGreater(ENEMY_LIGHT_HP, 80)
-        self.assertEqual((FRIGATE_SHIELD_MAX, FRIGATE_HP_MAX), (260, 580))
+        self.assertEqual((FRIGATE_SHIELD_MAX, FRIGATE_HP_MAX), (390, 870))
 
         body = get_soldier_sprite(False)
         rifle = get_soldier_rifle_sprite()

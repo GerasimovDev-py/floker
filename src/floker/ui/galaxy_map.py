@@ -5,7 +5,7 @@ import random
 
 import pygame
 
-from ..constants import TOTAL_LEVELS, TOTAL_WAVES
+from ..constants import PLANET_WAVES, TOTAL_LEVELS, TOTAL_WAVES
 from ..systems.progression import xp_to_next
 from ..textures import get_scaled_texture, get_texture
 from .fonts import draw_text
@@ -16,16 +16,9 @@ from .xp_bar import draw_player_xp_panel
 # Неоднообразный маршрут: неровный охват вокруг центра галактики (проверен отсутствием наложений плашек
 # и дисков на разрешениях 800×600, 1280×720 и 1920×1080).
 _PLANET_LAYOUT = [
-    (0.090, 0.315),
-    (0.275, 0.302),
-    (0.480, 0.312),
-    (0.665, 0.305),
-    (0.875, 0.318),
-    (0.875, 0.532),
-    (0.665, 0.538),
-    (0.480, 0.528),
-    (0.275, 0.538),
-    (0.090, 0.535),
+    (0.22, 0.33),
+    (0.50, 0.31),
+    (0.78, 0.33),
 ]
 
 # Неровные коэффициенты изгиба дуг маршрута между соседними планетами (в долях длины сегмента)
@@ -45,9 +38,9 @@ _PLANET_NAMES = [
 ]
 
 _PLANET_PALETTES = [
-    ((40, 110, 220), (20, 50, 120), (140, 220, 255)),   # 1 — Земля-подобная
-    ((140, 120, 110), (60, 50, 50), (210, 190, 170)),
-    ((210, 120, 60), (95, 40, 25), (255, 185, 120)),
+    ((45, 135, 235), (16, 48, 115), (135, 225, 255)),   # 1 — голубая океаническая планета
+    ((228, 192, 118), (112, 80, 42), (255, 234, 172)),  # 2 — золотистый газовый гигант Сатурн с кольцом
+    ((238, 96, 42), (92, 22, 18), (255, 178, 85)),      # 3 — огненный вулканический мир
     ((170, 80, 200), (70, 25, 95), (235, 170, 255)),
     ((60, 185, 165), (20, 75, 70), (160, 255, 230)),
     ((90, 110, 235), (30, 40, 115), (165, 190, 255)),
@@ -125,11 +118,14 @@ class GalaxyMap:
         self._nebula_purple = pygame.transform.smoothscale(make_glow_texture(160, (105, 35, 150)), (int(w * 0.45), int(h * 0.65)))
 
         self._planet_sprites = []
+        self._planet_body_r: list[int] = []
+        self._planet_pill_dy: list[int] = []
         base_r = self._radius(w, h)
-        size = base_r * 2 + 28
-        for idx in range(10):
-            tex = get_scaled_texture(f"planets/planet_{idx}.png", size, size)
-            self._planet_sprites.append(tex or self._render_planet(base_r, _PLANET_PALETTES[idx], idx))
+        for idx in range(TOTAL_LEVELS):
+            sprite, body_r, pill_dy = self._build_structural_planet(idx, base_r, _PLANET_PALETTES[idx % len(_PLANET_PALETTES)])
+            self._planet_sprites.append(sprite)
+            self._planet_body_r.append(body_r)
+            self._planet_pill_dy.append(pill_dy)
 
         if self._station_sprite is None:
             self._station_sprite = get_texture("ui/space_station.png") or build_space_station_sprite()
@@ -247,8 +243,168 @@ class GalaxyMap:
         surf.blit(sphere, (0, 0))
         return pygame.transform.smoothscale(surf, (size, size))
 
+    @staticmethod
+    def _build_structural_planet(idx: int, r: int, palette: tuple) -> tuple[pygame.Surface, int, int]:
+        """Планеты с 4x суперсемплингом (сглаженные края без лесенок) и сплошными полигональными кольцами без дыр."""
+        from ..sprites import make_soft_glow_alpha
+
+        ss = 4
+        light_c, dark_c, rim_c = palette
+        r_b = int(round(r * (0.95 if idx == 0 else (1.05 if idx == 1 else 1.34))))
+        side = int(r_b * (2.6 if idx != 1 else 7.6))
+        S = side * ss
+        cx = cy = side / 2.0
+
+        def P(x: float, y: float) -> tuple[int, int]:
+            return (round(x * ss), round(y * ss))
+
+        def poly_rot(cx_l: float, cy_l: float, rad: float, n: int = 64, sx: float = 1.0, sy: float = 1.0) -> list:
+            return [P(cx_l + math.cos(math.tau * i / n) * rad * sx, cy_l + math.sin(math.tau * i / n) * rad * sy) for i in range(n)]
+
+        surf = pygame.Surface((S, S), pygame.SRCALPHA)
+
+        # Мягкая сглаженная атмосфера
+        glow_r = r_b * (1.45 if idx == 2 else 1.20)
+        glow_s = make_soft_glow_alpha(round(glow_r * ss), rim_c if idx != 1 else light_c,
+                                      max_alpha=110 if idx == 2 else 75, power=2.2, steps=64)
+        glow_ss = pygame.transform.smoothscale(glow_s, (round(glow_r * 2 * ss), round(glow_r * 2 * ss)))
+        surf.blit(glow_ss, P(cx - glow_r, cy - glow_r))
+
+        ring_back = None
+        ring_front = None
+        if idx == 1:
+            # Кольца Сатурна — заполненные полигональные кольцевые сектора (без дыр от линий!), наклон плоскости
+            tilt = -0.32
+            ct, st = math.cos(tilt), math.sin(tilt)
+
+            def rp(a: float, b: float, t: float) -> tuple[int, int]:
+                lx, ly = a * math.cos(t), b * math.sin(t)
+                return P(cx + lx * ct - ly * st, cy + lx * st + ly * ct)
+
+            ring_back = pygame.Surface((S, S), pygame.SRCALPHA)
+            ring_front = pygame.Surface((S, S), pygame.SRCALPHA)
+            # (a_внутр, a_внешн, цвет, альфа) — между ними чистые тёмные промежутки и щель Кассини
+            bands = [
+                (r_b * 1.48, r_b * 1.82, (168, 132, 86), 165),   # внутреннее полупрозрачное кольцо C
+                (r_b * 1.86, r_b * 2.48, (246, 214, 146), 245),  # плотное яркое кольцо B (сплошное)
+                (r_b * 2.62, r_b * 2.98, (214, 182, 124), 230),  # кольцо A после щели Кассини
+            ]
+            for a_in, a_out, col, alpha in bands:
+                b_out, b_in = a_out * 0.38, a_in * 0.38
+                n_seg = 96
+                # Задняя половина (t от pi до 2*pi -> локальный y <= 0)
+                outer_b = [rp(a_out, b_out, math.pi + math.pi * i / n_seg) for i in range(n_seg + 1)]
+                inner_b = [rp(a_in, b_in, math.tau - math.pi * i / n_seg) for i in range(n_seg + 1)]
+                pygame.draw.polygon(ring_back, (*col, alpha), outer_b + inner_b)
+                # Передняя половина (t от 0 до pi -> локальный y >= 0)
+                outer_f = [rp(a_out, b_out, math.pi * i / n_seg) for i in range(n_seg + 1)]
+                inner_f = [rp(a_in, b_in, math.pi - math.pi * i / n_seg) for i in range(n_seg + 1)]
+                pygame.draw.polygon(ring_front, (*col, min(255, alpha)), outer_f + inner_f)
+            surf.blit(ring_back, (0, 0))
+
+        # Сфера на 4x холсте с круглой маской в конце
+        sphere = pygame.Surface((S, S), pygame.SRCALPHA)
+        mask = pygame.Surface((S, S), pygame.SRCALPHA)
+        pygame.draw.circle(mask, (255, 255, 255, 255), P(cx, cy), round(r_b * ss))
+
+        max_rr = int(r_b * 1.6 * ss)
+        lx, ly = cx - r_b * 0.22, cy - r_b * 0.24
+        for rr in range(max_rr, 0, -3):
+            t = min(1.0, rr / max_rr)
+            col = tuple(round(light_c[i] + (dark_c[i] - light_c[i]) * (t ** 0.95)) for i in range(3))
+            pygame.draw.circle(sphere, col, P(lx, ly), rr)
+
+        tex = pygame.Surface((S, S), pygame.SRCALPHA)
+        rng = random.Random(300 + idx * 71)
+
+        if idx == 0:
+            # Океан + мягкие материки + лёд + мягкие облака (на 4x — без рваных краёв)
+            for k in range(8):
+                ox = cx + rng.uniform(-r_b * 0.62, r_b * 0.62)
+                oy = cy + rng.uniform(-r_b * 0.58, r_b * 0.58)
+                rr0 = rng.uniform(r_b * 0.17, r_b * 0.32)
+                blob = []
+                for a_i in range(24):
+                    a = math.tau * a_i / 24
+                    rad = rr0 * (0.85 + 0.25 * math.sin(a * 3 + k) + 0.12 * math.cos(a * 5))
+                    blob.append(P(ox + math.cos(a) * rad, oy + math.sin(a) * rad * 0.78))
+                pygame.draw.polygon(tex, (64, 168, 142, 230), blob)
+            # Полярные шапки
+            for (yy, ww, hh) in ((cy - r_b * 0.95, r_b * 1.1, r_b * 0.32), (cy + r_b * 0.80, r_b * 0.95, r_b * 0.28)):
+                pygame.draw.ellipse(tex, (228, 246, 255, 225), (round((cx - ww / 2) * ss), round((yy - hh / 2) * ss), round(ww * ss), round(hh * ss)))
+            # Мягкие облака (сглаживаются при уменьшении)
+            for _ in range(10):
+                ox = cx + rng.uniform(-r_b * 0.65, r_b * 0.65)
+                oy = cy + rng.uniform(-r_b * 0.65, r_b * 0.65)
+                rw, rh = rng.uniform(r_b * 0.28, r_b * 0.55), rng.uniform(r_b * 0.035, r_b * 0.07)
+                pygame.draw.ellipse(tex, (248, 253, 255, 105), (round((ox - rw) * ss), round((oy - rh) * ss), round(rw * 2 * ss), round(rh * 2 * ss)))
+        elif idx == 1:
+            # Гладкие параллельные газовые полосы Сатурна (рисуем полосами через полный диск, маска обрежет круг)
+            stripe_cols = [
+                ((255, 240, 192), 110), ((198, 158, 96), 105), ((255, 232, 168), 95), ((226, 188, 118), 40),
+                ((182, 138, 78), 95), ((255, 240, 196), 115), ((206, 168, 106), 85), ((244, 214, 150), 90),
+            ]
+            n_s = 16
+            for si in range(n_s):
+                yy0 = cy - r_b + (2 * r_b) * (si / n_s)
+                hh = (2 * r_b) / n_s + 0.6
+                col, alpha = stripe_cols[si % len(stripe_cols)]
+                pygame.draw.rect(tex, (*col, alpha), (round((cx - r_b) * ss), round(yy0 * ss), round(r_b * 2 * ss), round(hh * ss)))
+        else:
+            # Вулканический мир: светящаяся магма + сглаженные тёмные плиты с лавовыми зазорами
+            plates = []
+            for _ in range(15):
+                ox = cx + rng.uniform(-r_b * 0.88, r_b * 0.88)
+                oy = cy + rng.uniform(-r_b * 0.88, r_b * 0.88)
+                rad = rng.uniform(r_b * 0.22, r_b * 0.40)
+                poly = []
+                for k in range(12):
+                    a = math.tau * k / 12
+                    rr = rad * (0.88 + 0.18 * math.sin(a * 3 + ox))
+                    poly.append(P(ox + math.cos(a) * rr, oy + math.sin(a) * rr))
+                plates.append(poly)
+            pygame.draw.rect(tex, (255, 112, 22, 245), (0, 0, S, S))
+            for poly in plates:
+                cxp = sum(p[0] for p in poly) / len(poly)
+                cyp = sum(p[1] for p in poly) / len(poly)
+                halo = [(round(cxp + (x - cxp) * 1.09), round(cyp + (y - cyp) * 1.09)) for x, y in poly]
+                pygame.draw.polygon(tex, (255, 178, 48, 235), halo)
+                pygame.draw.polygon(tex, (64, 24, 26, 245), poly)
+
+        tex.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+        sphere.blit(tex, (0, 0))
+
+        # Мягкое объёмное затенение теневой стороны (без грубых линий — плавная маска градиентом альфы)
+        shade = pygame.Surface((S, S), pygame.SRCALPHA)
+        n_sh = 60
+        for i in range(n_sh):
+            t0 = i / n_sh
+            y0 = cy - r_b + 2 * r_b * t0
+            a = round(88 * (t0 ** 2.2))
+            if a:
+                pygame.draw.rect(shade, (6, 8, 20, a), (0, round(y0 * ss), S, round(2 * r_b * ss / n_sh) + 3))
+        shade.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+        sphere.blit(shade, (0, 0))
+
+        # Гладкий атмосферный обод по верхнему левому контуру
+        rim_pts = [P(cx + math.cos(a) * (r_b - 1.2), cy + math.sin(a) * (r_b - 1.2))
+                   for a in [math.pi * 0.85 + math.pi * 0.95 * (i / 80) for i in range(81)]]
+        pygame.draw.lines(sphere, (*rim_c, 170), False, rim_pts, max(2, round(1.4 * ss)))
+
+        # Обрезка всей сферы по маске и 4x даунскейл — гладкие сглаженные края
+        sphere.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+        surf.blit(sphere, (0, 0))
+        if ring_front is not None:
+            surf.blit(ring_front, (0, 0))
+
+        final = pygame.transform.smoothscale(surf, (side, side))
+        bbox = final.get_bounding_rect(min_alpha=10)
+        bottom_off = (bbox.bottom - int(round(cy))) if bbox.height else r_b
+        pill_dy = max(r_b + 10, bottom_off + 10)
+        return final, r_b, pill_dy
+
     def _positions(self, w: int, h: int) -> list[tuple[int, int]]:
-        return [(int(rx * w), int(ry * h)) for rx, ry in _PLANET_LAYOUT]
+        return [(int(rx * w), int(ry * h)) for rx, ry in _PLANET_LAYOUT[:TOTAL_LEVELS]]
 
     def _radius(self, w: int, h: int) -> int:
         return max(26, min(46, int(min(w, h) * 0.042)))
@@ -284,7 +440,8 @@ class GalaxyMap:
             self.hover_idx = None
             self.station_hovered = station_rect.inflate(0, 24).collidepoint(event.pos)
             for i, (px, py) in enumerate(positions):
-                if math.hypot(event.pos[0] - px, event.pos[1] - py) <= r + 18:
+                rb_hit = (self._planet_body_r[i] if i < len(self._planet_body_r) else r) + 18
+                if math.hypot(event.pos[0] - px, event.pos[1] - py) <= rb_hit:
                     self.hover_idx = i
                     break
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
@@ -296,7 +453,8 @@ class GalaxyMap:
                 self.banner_until = 0  # клик закрывает поздравительный баннер
                 return None
             for i, (px, py) in enumerate(positions):
-                if math.hypot(event.pos[0] - px, event.pos[1] - py) <= r + 18:
+                rb_hit = (self._planet_body_r[i] if i < len(self._planet_body_r) else r) + 18
+                if math.hypot(event.pos[0] - px, event.pos[1] - py) <= rb_hit:
                     level = i + 1
                     self.selected_level = level
                     if level in self.unlocked_levels:
@@ -322,8 +480,9 @@ class GalaxyMap:
             surface, "КАРТА ГАЛАКТИКИ", (w // 2, title_y), 42, family="title", bold=True,
             gradient=((225, 248, 255), (75, 150, 255)), glow=(50, 130, 240), spacing=2, anchor="midtop",
         )
+        w_sel = PLANET_WAVES.get(self.selected_level, TOTAL_WAVES)
         draw_text(
-            surface, f"{TOTAL_WAVES} волн до открытия планеты  •  E или клик по станции внизу — станция",
+            surface, f"Планета {self.selected_level}: {w_sel} волн до открытия  •  E — станция",
             (w // 2, title_y + 50), 16, (175, 192, 220), shadow=True, anchor="midtop",
         )
         draw_text(
@@ -365,22 +524,23 @@ class GalaxyMap:
             unlocked = level in self.unlocked_levels
             completed = level in self.completed_levels
             hovered = self.hover_idx == i
+            rb = self._planet_body_r[i] if i < len(self._planet_body_r) else r
             sprite_y = py - sprite.get_height() // 2
 
             if completed:
                 # Пройденная планета — СТАТИЧНОЕ спокойное кольцо без пульсации
-                pygame.draw.circle(surface, (45, 115, 82), (px, py), r + 11, width=1)
-                pygame.draw.circle(surface, (75, 205, 130), (px, py), r + 6, width=2)
+                pygame.draw.circle(surface, (45, 115, 82), (px, py), rb + 11, width=1)
+                pygame.draw.circle(surface, (75, 205, 130), (px, py), rb + 6, width=2)
             elif unlocked:
                 # Только НЕпройденные открытые планеты пульсируют
-                pulse = r + 10 + round(4 * math.sin(now * 0.0045))
+                pulse = rb + 10 + round(4 * math.sin(now * 0.0045))
                 pulse_col = (255, 205, 95) if (hovered or self.selected_level == level) else (85, 195, 255)
                 pygame.draw.circle(surface, pulse_col, (px, py), pulse, width=3)
 
             if unlocked:
                 surface.blit(sprite, (px - sprite.get_width() // 2, sprite_y))
                 if completed:
-                    _draw_check_badge(surface, (px + r - 3, py - r + 3), r=10)
+                    _draw_check_badge(surface, (px + rb - 3, py - rb + 3), r=10)
             else:
                 dimmed = sprite.copy()
                 dimmed.fill((85, 95, 118, 255), special_flags=pygame.BLEND_RGBA_MULT)
@@ -404,7 +564,8 @@ class GalaxyMap:
                 tag_col = (115, 120, 140)
                 border_col = (60, 70, 95)
 
-            pill = pygame.Rect(px - pw // 2, py + r + 10, pw, 64)
+            pill_dy = self._planet_pill_dy[i] if i < len(self._planet_pill_dy) else (r + 10)
+            pill = pygame.Rect(px - pw // 2, py + pill_dy, pw, 64)
             plate = pygame.Surface(pill.size, pygame.SRCALPHA)
             pygame.draw.rect(plate, (12, 20, 38, 230), plate.get_rect(), border_radius=11)
             pygame.draw.rect(plate, (*border_col, 180), plate.get_rect(), width=2 if (hovered and unlocked) else 1, border_radius=11)

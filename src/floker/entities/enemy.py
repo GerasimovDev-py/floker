@@ -94,6 +94,7 @@ class EnemyFighter:
 
     HITBOX_SIZE = (38, 50)
     is_frigate = False
+    VISIBLE_ENGAGE_Y = 30.0  # центр корабля опустился ниже верхней кромки — игрок его уже видит
 
     def __init__(
         self,
@@ -145,6 +146,7 @@ class EnemyFighter:
         self.aim_jitter = {"easy": 0.11, "normal": 0.07, "hard": 0.035}.get(difficulty, 0.07)
 
         self.next_shot_at = 0
+        self._shot_timer_started = False
         self.charging = False
         self.charge_ratio = 0.0
         self.hit_flash_until = 0
@@ -203,6 +205,10 @@ class EnemyFighter:
         y_max = max(y_min + 45.0, sh * 0.46)
         return y_min, min(y_max, sh * 0.52)
 
+    def can_engage(self) -> bool:
+        """Истребитель появился на экране и игрок его видит — сразу открывает огонь, не долетая до середины."""
+        return self.state == "combat" or self.y >= self.VISIBLE_ENGAGE_Y
+
     def update(
         self,
         now: int,
@@ -232,8 +238,6 @@ class EnemyFighter:
             if dist < 36.0:
                 self.state = "combat"
                 self.combat_age = 0.0
-                # Короткая пауза после торможения, чтобы игрок успел среагировать до первого залпа
-                self.next_shot_at = now + self.rng.randint(950, 1450)
             else:
                 desired_speed = min(ENEMY_ENTRY_SPEED, max(95.0, dist * 2.6))
                 des_vx, des_vy = dx / dist * desired_speed, dy / dist * desired_speed
@@ -242,7 +246,7 @@ class EnemyFighter:
                 self.vy += (des_vy - self.vy) * blend
                 self.x += self.vx * dt_s
                 self.y += self.vy * dt_s
-                if math.hypot(self.vx, self.vy) > 10:
+                if math.hypot(self.vx, self.vy) > 10 and not self.can_engage():
                     vel_angle = math.atan2(self.vy, self.vx)
                     self.angle = _rotate_towards(self.angle, vel_angle, ENEMY_TURN_SPEED * 1.2 * dt_s)
                 self.x = max(32.0, min(sw - 32.0, self.x))
@@ -303,6 +307,13 @@ class EnemyFighter:
                 self.y, self.vy = low_y, abs(self.vy) * 0.5
             elif self.y > high_y:
                 self.y, self.vy = high_y, -abs(self.vy) * 0.5
+
+        # Наведение и стрельба начинаются сразу, как только враг появился на экране (не ждём полёта к середине)
+        if self.can_engage():
+            if not self._shot_timer_started:
+                self._shot_timer_started = True
+                if self.next_shot_at <= 0:
+                    self.next_shot_at = now + self.rng.randint(240, 420)
 
             aim_angle = math.atan2(player.rect.centery - self.y, player.rect.centerx - self.x)
             self.aim_angle = aim_angle

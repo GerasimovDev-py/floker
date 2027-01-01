@@ -21,6 +21,8 @@ _frigate_turret_sprite: pygame.Surface | None = None
 _soldier_sprites: dict[bool, pygame.Surface] = {}
 _buff_sprite: pygame.Surface | None = None
 _buff_glow: pygame.Surface | None = None
+_heal_buff_sprite: pygame.Surface | None = None
+_heal_buff_glow: pygame.Surface | None = None
 
 
 def make_glow_texture(radius: int, color: tuple[int, int, int]) -> pygame.Surface:
@@ -1155,6 +1157,60 @@ def get_buff_glow() -> pygame.Surface:
     if _buff_glow is None:
         _buff_glow = get_texture("glows/buff_glow.png", alpha=False) or make_glow_texture(34, (255, 175, 35))
     return _buff_glow
+
+
+def get_heal_buff_sprite() -> pygame.Surface:
+    """Иконка баффа лечения (+15 HP): зелёный шестигранный бейдж с медицинским крестом."""
+    global _heal_buff_sprite
+    if _heal_buff_sprite is not None:
+        return _heal_buff_sprite
+    tex = get_texture("buffs/buff_heal.png")
+    if tex is not None:
+        _heal_buff_sprite = tex
+        return tex
+
+    ss = 3
+    box = 56
+    cx = cy = box / 2
+    surf = pygame.Surface((box * ss, box * ss), pygame.SRCALPHA)
+
+    def hex_pts(r):
+        return [
+            (cx + math.cos(math.radians(60 * i - 30)) * r, cy + math.sin(math.radians(60 * i - 30)) * r)
+            for i in range(6)
+        ]
+
+    # Зелёная рамка и тёмно-зелёная панель
+    pygame.draw.polygon(surf, (90, 245, 135), _scaled(hex_pts(21), ss))
+    pygame.draw.polygon(surf, (22, 92, 48), _scaled(hex_pts(21), ss), width=ss)
+    pygame.draw.polygon(surf, (18, 44, 32), _scaled(hex_pts(17.5), ss))
+    pygame.draw.polygon(surf, (48, 145, 82), _scaled(hex_pts(17.5), ss), width=ss)
+    inner_hex = hex_pts(17.5)
+    for a, b in ((inner_hex[4], inner_hex[5]), (inner_hex[5], inner_hex[0])):
+        pygame.draw.line(surf, (185, 255, 205), _scaled([a], ss)[0], _scaled([b], ss)[0], ss)
+
+    # Медицинский крест с тёмной обводкой и светлым центром
+    v_rect = pygame.Rect(round((cx - 4.8) * ss), round((cy - 12.5) * ss), round(9.6 * ss), round(25 * ss))
+    h_rect = pygame.Rect(round((cx - 12.5) * ss), round((cy - 4.8) * ss), round(25 * ss), round(9.6 * ss))
+    outline_pad = round(1.6 * ss)
+    v_out = v_rect.inflate(outline_pad * 2, outline_pad * 2)
+    h_out = h_rect.inflate(outline_pad * 2, outline_pad * 2)
+    pygame.draw.rect(surf, (10, 32, 20), v_out, border_radius=round(2 * ss))
+    pygame.draw.rect(surf, (10, 32, 20), h_out, border_radius=round(2 * ss))
+    pygame.draw.rect(surf, (225, 255, 234), v_rect, border_radius=round(1.5 * ss))
+    pygame.draw.rect(surf, (225, 255, 234), h_rect, border_radius=round(1.5 * ss))
+    hl_v = pygame.Rect(v_rect.x + ss, v_rect.y + ss, max(ss, v_rect.width // 3), v_rect.height - 2 * ss)
+    pygame.draw.rect(surf, (255, 255, 255), hl_v)
+
+    _heal_buff_sprite = pygame.transform.smoothscale(surf, (box, box))
+    return _heal_buff_sprite
+
+
+def get_heal_buff_glow() -> pygame.Surface:
+    global _heal_buff_glow
+    if _heal_buff_glow is None:
+        _heal_buff_glow = get_texture("glows/buff_heal_glow.png", alpha=False) or make_glow_texture(34, (45, 235, 110))
+    return _heal_buff_glow
 
 
 _player_rocket_sprite: pygame.Surface | None = None

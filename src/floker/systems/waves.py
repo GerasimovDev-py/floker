@@ -11,9 +11,14 @@ from ..constants import (
     FRIGATE_FIRST_SPAWN_DELAY_MS,
     FRIGATE_FIRST_WAVE,
     FRIGATE_SPAWN_INTERVAL_MS,
+    HEAL_BUFF_MAX_PER_WAVE,
     MAX_WAVE_SPEED_MULT,
     MIN_ENEMY_SPAWN_INTERVAL_MS,
     MIN_SPAWN_INTERVAL_MS,
+    PLANET_WAVES,
+    RAIDER_FIRST_WAVE,
+    RAIDER_MAX_PER_WAVE,
+    RAIDER_RAMP_END_WAVE,
     WAVE_BASE_COUNT,
     WAVE_COUNT_STEP,
     WAVE_INTERVAL_FACTOR,
@@ -50,6 +55,10 @@ class WaveManager:
         self.next_frigate_spawn_at = 0
         self.boss_total = 0
         self.boss_spawned = False
+        self.raider_total = 0
+        self.raiders_spawned = 0
+        self.next_raider_spawn_at = 0
+        self.heal_buffs_dropped = 0
         self.in_break = False
         self.break_ends_at = 0
         self.next_spawn_at = 0
@@ -61,11 +70,13 @@ class WaveManager:
 
     @property
     def speed_multiplier(self) -> float:
-        """Скорость астероидов: до 7-й волны плавная, с 7-й волны резкий скачок «в разы быстрее»."""
+        """Скорость астероидов: растёт с волнами, а на планетах 2 и 3 выше на +12% и +24%."""
         if self.wave >= 7:
             boosted = ASTEROID_SPEED_FROM_WAVE_7 + ASTEROID_SPEED_STEP_FROM_7 * (self.wave - 7)
-            return min(ASTEROID_MAX_SPEED_FROM_7, boosted)
-        return min(MAX_WAVE_SPEED_MULT, 1.0 + WAVE_SPEED_STEP * (self.wave - 1))
+            base = min(ASTEROID_MAX_SPEED_FROM_7, boosted)
+        else:
+            base = min(MAX_WAVE_SPEED_MULT, 1.0 + WAVE_SPEED_STEP * (self.wave - 1))
+        return base * (1.0 + 0.12 * max(0, self.level - 1))
 
     def spawn_interval_for(self, base_interval_ms: float) -> int:
         """Интервал спавна текущей волны: с ростом волны поток становится плотнее."""
@@ -74,31 +85,51 @@ class WaveManager:
 
     @staticmethod
     def enemy_quota(level: int, wave: int) -> int:
-        """Истребители в волне: со 2-й волны (2 шт.), далее +1 каждую волну (3, 4, ..., 15 на 15-й)."""
-        if wave < ENEMY_FIRST_WAVE:
+        """Лёгкие истребители: на планете 2 их НЕТ (своя фракция врагов). На планете 1 — wave, на 3 — wave+2."""
+        if level == 2 or wave < ENEMY_FIRST_WAVE:
             return 0
-        return wave
+        return wave + (2 if level >= 3 else 0)
 
     @staticmethod
     def frigate_quota(level: int, wave: int) -> int:
-        """Фрегаты в волне: с 7-й волны — 1, далее +1 каждые две волны (7–8: 1, 9–10: 2 ... 15: 5).
-
-        Вместе с ростом истребителей (+1 каждую волну) общее число вражеских кораблей в волне
-        строго увеличивается на каждой волне: 2, 3, 4, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18, 20.
-        """
-        if wave < FRIGATE_FIRST_WAVE:
+        """Фрегаты планеты 1: на планете 2 их НЕТ. На планете 1 — с 7-й волны, на 3 — с 5-й."""
+        if level == 2:
             return 0
-        return 1 + (wave - FRIGATE_FIRST_WAVE) // 2
+        start_w = FRIGATE_FIRST_WAVE if level < 3 else max(3, FRIGATE_FIRST_WAVE - 2)
+        if wave < start_w:
+            return 0
+        return 1 + (wave - start_w) // 2
+
+    @staticmethod
+    def raider_quota(level: int, wave: int) -> int:
+        """Разбойники на планете 2: со 3-й волны 1 шт., плавно растут до 10 шт. к 10-й волне и дальше по 10."""
+        if level != 2 or wave < RAIDER_FIRST_WAVE:
+            return 0
+        if wave >= RAIDER_RAMP_END_WAVE:
+            return RAIDER_MAX_PER_WAVE
+        span = RAIDER_RAMP_END_WAVE - RAIDER_FIRST_WAVE
+        return max(1, min(RAIDER_MAX_PER_WAVE, 1 + (wave - RAIDER_FIRST_WAVE) * (RAIDER_MAX_PER_WAVE - 1) // span))
 
     @staticmethod
     def ships_quota(level: int, wave: int) -> int:
-        """Общее число вражеских кораблей (истребители + фрегаты) в заданной волне."""
-        return WaveManager.enemy_quota(level, wave) + WaveManager.frigate_quota(level, wave)
+        """Общее число вражеских кораблей (истребители + фрегаты + разбойники) в заданной волне."""
+        return (WaveManager.enemy_quota(level, wave) + WaveManager.frigate_quota(level, wave)
+                + WaveManager.raider_quota(level, wave))
+
+    @property
+    def total_waves(self) -> int:
+        """Число волн на текущей планете (планета 2 — 30, остальные — 15)."""
+        return PLANET_WAVES.get(self.level, TOTAL_WAVES)
+
+    @property
+    def has_boss_wave(self) -> bool:
+        """Финальная волна с линкором (на планете 2 босса нет — 30-я волна с разбойниками)."""
+        return self.is_final_wave and self.level != 2
 
     @property
     def is_final_wave(self) -> bool:
-        """Является ли текущая волна последней (15-й) волной уровня."""
-        return self.wave >= TOTAL_WAVES
+        """Является ли текущая волна последней волной данной планеты (15-й или 30-й)."""
+        return self.wave >= self.total_waves
 
     def reset(self, now: int, level: int | None = None) -> None:
         if level is not None:
@@ -107,7 +138,8 @@ class WaveManager:
         self._start_wave(now)
 
     def _prepare_counters(self) -> None:
-        self.total = self._total_for(self.wave)
+        # На планетах 2 и 3 в каждой волне больше астероидов (+3 / +6 к базовому потоку)
+        self.total = self._total_for(self.wave) + 3 * max(0, self.level - 1)
         self.goal = max(1, self.total - WAVE_MISS_ALLOWANCE)
         self.spawned = 0
         self.killed = 0
@@ -116,8 +148,11 @@ class WaveManager:
         self.enemies_spawned = 0
         self.frigate_total = self.frigate_quota(self.level, self.wave)
         self.frigates_spawned = 0
-        self.boss_total = 1 if self.is_final_wave else 0
+        self.raider_total = self.raider_quota(self.level, self.wave)
+        self.raiders_spawned = 0
+        self.boss_total = 1 if self.has_boss_wave else 0
         self.boss_spawned = False
+        self.heal_buffs_dropped = 0
         if self.boss_total:
             # Волна босса: никаких других противников и даже астероидов — только линкор
             self.total = 0
@@ -131,6 +166,7 @@ class WaveManager:
         self.next_spawn_at = now + FIRST_SPAWN_DELAY_MS
         self.next_enemy_spawn_at = now + ENEMY_FIRST_SPAWN_DELAY_MS
         self.next_frigate_spawn_at = now + FRIGATE_FIRST_SPAWN_DELAY_MS
+        self.next_raider_spawn_at = now + 1200
 
     def register_kills(self, count: int = 1) -> None:
         if not self.in_break:
@@ -146,8 +182,8 @@ class WaveManager:
         return min(self.total, self.killed + self.missed)
 
     def start_rest(self, now: int) -> None:
-        """Вызывается при выходе из магазина: запускает передышку перед новой волной (не выше 15-й)."""
-        if self.wave >= TOTAL_WAVES:
+        """Вызывается при выходе из магазина: запускает передышку перед новой волной (не выше последней планеты)."""
+        if self.wave >= self.total_waves:
             return
         self.wave += 1
         self._prepare_counters()
@@ -156,6 +192,7 @@ class WaveManager:
         self.next_spawn_at = self.break_ends_at + FIRST_SPAWN_DELAY_MS
         self.next_enemy_spawn_at = self.next_spawn_at + ENEMY_FIRST_SPAWN_DELAY_MS
         self.next_frigate_spawn_at = self.next_spawn_at + FRIGATE_FIRST_SPAWN_DELAY_MS
+        self.next_raider_spawn_at = self.next_spawn_at + 1200
 
     def skip_break(self, now: int) -> None:
         """Совместимость: начинает следующую волну через полноценный отдых."""
@@ -168,6 +205,28 @@ class WaveManager:
             self.next_enemy_spawn_at += delta_ms
         if self.next_frigate_spawn_at > 0:
             self.next_frigate_spawn_at += delta_ms
+        if self.next_raider_spawn_at > 0:
+            self.next_raider_spawn_at += delta_ms
+
+    def max_active_raiders(self) -> int:
+        return min(6, max(1, 2 + (self.wave - RAIDER_FIRST_WAVE) // 4))
+
+    def raider_group_to_spawn(self, now: int, active_raiders: int = 0, hurry: bool = False) -> int:
+        """Выпускает группу разбойников планеты 2 по расписанию (3-я волна — первый одиночный разбойник)."""
+        if self.in_break or self.raiders_spawned >= self.raider_total:
+            return 0
+        if not hurry and now < self.next_raider_spawn_at:
+            return 0
+        free_slots = self.max_active_raiders() - active_raiders
+        remaining = self.raider_total - self.raiders_spawned
+        group_cap = 1 if self.wave < 5 else 2
+        count = max(0, min(free_slots, remaining, group_cap))
+        if count <= 0:
+            return 0
+        self.raiders_spawned += count
+        interval = max(950, 2600 - max(0, self.wave - RAIDER_FIRST_WAVE) * 75)
+        self.next_raider_spawn_at = now + interval
+        return count
 
     def max_active_fighters(self) -> int:
         """Лимит одновременно маневрирующих в небе истребителей (плавно растёт с волной до 8)."""
@@ -231,6 +290,17 @@ class WaveManager:
     def mark_boss_spawned(self) -> None:
         self.boss_spawned = True
 
+    def can_drop_heal_buff(self) -> bool:
+        """Лимит падения баффов лечения за текущую волну ещё не исчерпан (не больше HEAL_BUFF_MAX_PER_WAVE)."""
+        return self.heal_buffs_dropped < HEAL_BUFF_MAX_PER_WAVE
+
+    def register_heal_drop(self) -> bool:
+        """Регистрирует одно выпадение баффа лечения. False — если за волну уже выпало максимум (2)."""
+        if not self.can_drop_heal_buff():
+            return False
+        self.heal_buffs_dropped += 1
+        return True
+
     def frigates_left(self, active_frigates: int) -> int:
         return max(0, self.frigate_total - self.frigates_spawned) + max(0, active_frigates)
 
@@ -256,20 +326,20 @@ class WaveManager:
             interval = self.spawn_interval_for(spawn_interval_ms)
             self.next_spawn_at = now + interval
 
-        # Финальная волна с боссом завершается только после появления и гибели линкора (и без других врагов)
-        if self.is_final_wave:
+        # Финальная волна с боссом завершается только после гибели линкора (только на планетах с боссом)
+        if self.has_boss_wave:
             return bool(
                 self.boss_spawned and not boss_alive
                 and active_enemies == 0 and not asteroids and active_missiles == 0
             )
 
-        # Полное завершение волны: выпущены все астероиды и истребители, поле очищено от обоих типов врагов.
-        # in_break включается в start_rest() после выхода из магазина, когда wave уже увеличен.
+        # Полное завершение волны: выпущены все астероиды и все типы врагов этой планеты, поле очищено.
         if (
             self.spawned >= self.total
             and not asteroids
             and self.enemies_spawned >= self.enemy_total
             and self.frigates_spawned >= self.frigate_total
+            and self.raiders_spawned >= self.raider_total
             and active_enemies == 0
             and active_missiles == 0
         ):

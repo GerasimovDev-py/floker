@@ -1,11 +1,12 @@
 {
-  "bank": 1277,
+  "bank": 167,
   "settings": {
     "resolution_index": 3,
     "sfx_volume": 10,
-    "music_volume": 30
+    "music_volume": 30,
+    "fullscreen": false
   },
-  "difficulty": "normal",
+  "difficulty": "hard",
   "unlocked_levels": [
     1,
     2
@@ -13,13 +14,75 @@
   "completed_levels": [
     1
   ],
-  "player_level": 7,
-  "xp": 482,
+  "player_level": 8,
+  "xp": 1071,
   "stat_levels": {
     "ship_hp": 0,
     "ship_speed": 0,
-    "bullet_speed": 0,
+    "bullet_speed": 3,
     "dash_cooldown": 0,
-    "dash_range": 0
+    "dash_range": 0,
+    "swarm_cd": 0,
+    "swarm_damage": 0,
+    "shield_dur": 0,
+    "shield_cd": 0,
+    "striker_cd": 0,
+    "striker_count": 0,
+    "striker_damage": 0
+  },
+  "keybinds": {
+    "move_up": [
+      119,
+      1073741906
+    ],
+    "move_down": [
+      115,
+      1073741905
+    ],
+    "move_left": [
+      97,
+      1073741904
+    ],
+    "move_right": [
+      100,
+      1073741903
+    ],
+    "shoot": [
+      -1,
+      32
+    ],
+    "dash": [
+      1073742049,
+      1073742053
+    ],
+    "pause": [
+      27
+    ],
+    "buy_1": [
+      49,
+      1073741913
+    ],
+    "buy_2": [
+      50,
+      1073741914
+    ],
+    "buy_3": [
+      51,
+      1073741915
+    ],
+    "reroll": [
+      114
+    ],
+    "save_cards": [
+      115
+    ],
+    "bank": [
+      98
+    ],
+    "next_wave": [
+      13,
+      1073741912,
+      32
+    ]
   }
 }

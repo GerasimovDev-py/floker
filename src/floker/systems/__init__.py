@@ -10,12 +10,14 @@ from .collisions import (
     handle_bullets_vs_missiles,
 )
 from .effects import ParticleSystem
+from .keybinds import KeyBindings
 from .spawner import spawn_asteroid, spawn_buffs
 from .upgrades import UPGRADE_INFO, get_upgrade_cost, reroll_upgrades, roll_upgrades, upgrade_description
 from .waves import WaveManager
 
 __all__ = [
     "BankStorage",
+    "KeyBindings",
     "ParticleSystem",
     "PlayerBuild",
     "UPGRADE_INFO",

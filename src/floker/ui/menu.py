@@ -8,17 +8,19 @@ from ..constants import (
     DIFFICULTY_ORDER,
     HEIGHT,
     RESOLUTIONS,
+    TOTAL_LEVELS,
     TOTAL_WAVES,
     WIDTH,
 )
-from .fonts import draw_text
+from ..systems.keybinds import ACTION_ORDER, ACTION_TITLES, KEYBIND_SECTIONS, KeyBindings
+from .fonts import draw_text, text_width
 from .theme import draw_button, draw_keycap_hint, draw_panel
 
 BUTTON_WIDTH = 440
 BUTTON_HEIGHT = 50
 BUTTON_STEP = 62
 
-_ADJUSTABLE = ("difficulty", "resolution", "sfx_volume", "music_volume")
+_ADJUSTABLE = ("difficulty", "resolution", "fullscreen", "sfx_volume", "music_volume")
 
 _DIFFICULTY_META = {
     "easy": ("Спокойный поток камней\nБольше времени на прицел", (95, 225, 150), 2, 1),
@@ -42,6 +44,9 @@ class Menu:
         self.next_planet_name = ""
 
         self.resolution_index = RESOLUTIONS.index((WIDTH, HEIGHT)) if (WIDTH, HEIGHT) in RESOLUTIONS else 0
+        self.fullscreen = False
+        self.keybinds = KeyBindings()
+        self.listening_action: str | None = None
         self.sfx_volume = 70
         self.music_volume = 50
 
@@ -52,8 +57,8 @@ class Menu:
         disp = pygame.display.get_surface()
         w, h = disp.get_size() if disp else (WIDTH, HEIGHT)
         title_y = max(44, int(h * 0.1))
-        ratio = 0.31 if self.screen == "settings" else 0.40
-        start_y = max(195, int(h * ratio))
+        ratio = 0.27 if self.screen == "settings" else 0.40
+        start_y = max(155, int(h * ratio)) if self.screen == "settings" else max(195, int(h * ratio))
         if self.screen == "difficulty":
             title_y = max(30, int(h * 0.08))
             start_y = max(150, int(h * 0.25))
@@ -68,10 +73,24 @@ class Menu:
             cards, back = self._difficulty_rects()
             return [*cards, back]
         w, _, _, start_y = self._metrics()
+        row_h, step = self._button_row_metrics()
         return [
-            pygame.Rect(w // 2 - BUTTON_WIDTH // 2, start_y + i * BUTTON_STEP, BUTTON_WIDTH, BUTTON_HEIGHT)
+            pygame.Rect(w // 2 - BUTTON_WIDTH // 2, start_y + i * step, BUTTON_WIDTH, row_h)
             for i in range(len(self._items()))
         ]
+
+    def _button_row_metrics(self) -> tuple[int, int]:
+        """Высота строки и шаг кнопок: подстраиваются под окно, но между кнопками всегда остаётся зазор >= 4 px."""
+        n = len(self._items())
+        if n <= 1:
+            return BUTTON_HEIGHT, BUTTON_STEP
+        _, h, _, start_y = self._metrics()
+        # Запас снизу под панель (28), подпись-подсказку и отступ до нижнего края экрана
+        span = max(100, (h - 142) - start_y)
+        gap = 4
+        row_h = int(min(BUTTON_HEIGHT, max(30, (span - (n - 1) * gap) // n)))
+        step = min(BUTTON_STEP, max(row_h + gap, int(span // n)))
+        return row_h, step
 
     def _difficulty_rects(self) -> tuple[list[pygame.Rect], pygame.Rect]:
         w, h, _, start_y = self._metrics()
@@ -133,8 +152,10 @@ class Menu:
             return [
                 ("difficulty", f"Сложность: {diff_label}"),
                 ("resolution", f"Разрешение: {rw} × {rh}"),
+                ("fullscreen", f"Экран: {'Полноэкранный' if self.fullscreen else 'Оконный'}"),
                 ("sfx_volume", f"Звуки игры: {self.sfx_volume}%"),
                 ("music_volume", f"Музыка: {self.music_volume}%"),
+                ("keybinds", "Назначение клавиш"),
                 ("back", "Назад"),
             ]
         if self.screen == "pause":
@@ -196,6 +217,8 @@ class Menu:
     def handle_event(self, event: pygame.event.Event) -> str | None:
         if self.screen == "difficulty":
             return self._handle_difficulty_event(event)
+        if self.screen == "keybinds":
+            return self._handle_keybinds_event(event)
         if event.type == pygame.KEYDOWN:
             if event.key in (pygame.K_UP, pygame.K_w):
                 self.selected = (self.selected - 1) % len(self._items())
@@ -245,6 +268,10 @@ class Menu:
             self.resolution_index = (self.resolution_index + step) % len(RESOLUTIONS)
             self._click()
             return "resolution_changed"
+        if action == "fullscreen":
+            self.fullscreen = not self.fullscreen
+            self._click()
+            return "fullscreen_changed"
         if action == "sfx_volume":
             self.sfx_volume = (self.sfx_volume + step * 10) % 110
             return "sfx_volume_changed"
@@ -254,10 +281,151 @@ class Menu:
             return "music_volume_changed"
         return None
 
+    def open_keybinds(self, return_to: str = "settings") -> None:
+        self._keybinds_origin = self.screen if self.screen in ("settings", "main", "pause") else return_to
+        if self.screen == "keybinds":
+            self._keybinds_origin = return_to if return_to != "keybinds" else "settings"
+        self.screen = "keybinds"
+        self.listening_action = None
+        self.selected = 0
+
+    def _close_keybinds(self) -> None:
+        self.listening_action = None
+        self.screen = getattr(self, "_keybinds_origin", "settings")
+        actions = [a for a, _ in self._items()]
+        self.selected = actions.index("keybinds") if "keybinds" in actions else 0
+        self._click()
+
+    def _keybinds_layout(
+        self, w: int, h: int
+    ) -> tuple[list[pygame.Rect], list[pygame.Rect], pygame.Rect, pygame.Rect, dict]:
+        title_size = 40 if h >= 800 else 28
+        title_top = max(12, int(h * 0.025))
+        sub_size = 16 if w >= 1100 and h >= 800 else 13
+        sub_y = title_top + title_size + 10
+
+        panel_top = sub_y + sub_size + 14
+        headers_y = panel_top + 10
+        hdr_h = 22
+        start_y = headers_y + hdr_h + 6
+
+        gap_x = min(34, max(14, int(w * 0.02)))
+        card_w = min(580, max(290, (w - int(w * 0.07) - gap_x) // 2))
+        total_w = card_w * 2 + gap_x
+        x0 = (w - total_w) // 2
+
+        n_col = len(ACTION_ORDER) // 2  # 7 действий слева (бой), 7 справа (магазин)
+        btn_h = min(44, max(36, int(h * 0.068)))
+        # Оставляем снизу место под нижние кнопки, отступы панели и строку подсказок в пределах окна
+        rows_budget = max(150, (h - 124) - start_y)
+        vgap = 6 if rows_budget >= 310 else 4
+        row_h = int(min(48, max(32, (rows_budget - (n_col - 1) * vgap) // n_col)))
+        step = row_h + vgap
+
+        rows: list[pygame.Rect] = []
+        bind_rects: list[pygame.Rect] = []
+        for i in range(len(ACTION_ORDER)):
+            col, r = divmod(i, n_col)
+            rx = x0 + col * (card_w + gap_x)
+            ry = start_y + r * step
+            row_rect = pygame.Rect(rx, ry, card_w, row_h)
+            bw = min(200, max(126, int(card_w * 0.42)))
+            bind_rect = pygame.Rect(row_rect.right - bw - 8, row_rect.y + 4, bw, row_h - 8)
+            rows.append(row_rect)
+            bind_rects.append(bind_rect)
+
+        last_row_bottom = start_y + (n_col - 1) * step + row_h
+        btn_y = last_row_bottom + 12
+        panel_bottom = btn_y + btn_h + 12
+        foot_y = panel_bottom + 20
+
+        bw_bottom = min(300, max(210, int(card_w * 0.68)))
+        reset_rect = pygame.Rect(w // 2 - bw_bottom - gap_x // 2, btn_y, bw_bottom, btn_h)
+        back_rect = pygame.Rect(w // 2 + gap_x // 2, btn_y, bw_bottom, btn_h)
+        meta = {
+            "title_top": title_top, "title_size": title_size, "sub_y": sub_y, "sub_size": sub_size,
+            "panel_top": panel_top, "panel_bottom": panel_bottom, "foot_y": foot_y,
+            "headers_y": headers_y, "start_y": start_y,
+            "x0": x0, "card_w": card_w, "gap_x": gap_x, "col_gap": card_w + gap_x,
+            "n_col": n_col, "btn_h": btn_h,
+        }
+        return rows, bind_rects, reset_rect, back_rect, meta
+
+    def _handle_keybinds_event(self, event: pygame.event.Event) -> str | None:
+        disp = pygame.display.get_surface()
+        w, h = disp.get_size() if disp else (WIDTH, HEIGHT)
+        rows, bind_rects, reset_rect, back_rect, _ = self._keybinds_layout(w, h)
+
+        if self.listening_action is not None:
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_ESCAPE:
+                    self.listening_action = None
+                    self._click()
+                    return None
+                self.keybinds.bind(self.listening_action, event.key)
+                self.listening_action = None
+                self._click()
+                return "keybinds_changed"
+            if event.type == pygame.MOUSEBUTTONDOWN and event.button in (1, 2, 3):
+                if reset_rect.collidepoint(event.pos) or back_rect.collidepoint(event.pos):
+                    self.listening_action = None
+                    self._click()
+                    return None
+                # Назначаем кнопку мыши (ЛКМ/СКМ/ПКМ) выбранному действию
+                self.keybinds.bind(self.listening_action, -event.button)
+                self.listening_action = None
+                self._click()
+                return "keybinds_changed"
+            return None
+
+        if event.type == pygame.KEYDOWN:
+            n_col = len(ACTION_ORDER) // 2
+            if event.key in (pygame.K_UP, pygame.K_w):
+                self.selected = (self.selected - 1) % len(rows)
+            elif event.key in (pygame.K_DOWN, pygame.K_s):
+                self.selected = (self.selected + 1) % len(rows)
+            elif event.key in (pygame.K_LEFT, pygame.K_a):
+                self.selected = (self.selected - n_col) % len(rows)
+            elif event.key in (pygame.K_RIGHT, pygame.K_d):
+                self.selected = (self.selected + n_col) % len(rows)
+            elif event.key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_KP_ENTER):
+                self.listening_action = ACTION_ORDER[self.selected]
+                self._click()
+            elif event.key == pygame.K_ESCAPE:
+                self._close_keybinds()
+            return None
+
+        if event.type == pygame.MOUSEMOTION:
+            for i, r in enumerate(rows):
+                if r.collidepoint(event.pos):
+                    self.selected = i
+                    break
+            return None
+
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            if reset_rect.collidepoint(event.pos):
+                self.keybinds.reset_defaults()
+                self.listening_action = None
+                self._click()
+                return "keybinds_changed"
+            if back_rect.collidepoint(event.pos):
+                self._close_keybinds()
+                return None
+            for i, r in enumerate(rows):
+                if r.collidepoint(event.pos):
+                    self.selected = i
+                    self.listening_action = ACTION_ORDER[i]
+                    self._click()
+                    return None
+        return None
+
     def _activate(self, action: str) -> str | None:
         self._click()
         if action == "settings":
             self.open_settings(self.screen)
+            return None
+        if action == "keybinds":
+            self.open_keybinds(self.screen)
             return None
         if action == "back":
             self.screen = self.return_screen
@@ -274,6 +442,9 @@ class Menu:
 
         if self.screen == "difficulty":
             self._draw_difficulty(surface, title_y)
+            return
+        if self.screen == "keybinds":
+            self._draw_keybinds(surface, title_y)
             return
 
         if self.screen in ("pause", "game_over", "level_complete"):
@@ -302,7 +473,7 @@ class Menu:
             if self.next_level is not None:
                 msg = f"Открыта новая планета: Уровень {self.next_level} — «{self.next_planet_name}»!"
             else:
-                msg = "Все 10 планет открыты — кампания галактики завершена!"
+                msg = f"Все {TOTAL_LEVELS} планеты открыты — кампания галактики завершена!"
             draw_text(surface, msg, (w // 2, title_y + 114), 20, (120, 245, 165), bold=True, shadow=True, anchor="midtop")
         elif self.screen == "game_over":
             draw_text(surface, "ИГРА ОКОНЧЕНА", (w // 2, title_y), 50, family="title", bold=True,
@@ -343,10 +514,9 @@ class Menu:
                 draw_text(surface, ">", (arrow_bg_r.centerx, rect.centery), 28, bold=True,
                           color=(125, 215, 255) if right_hover else (175, 195, 225), anchor="center")
 
-        foot_y = min(h - 54, panel_rect.bottom + 34)
-        draw_keycap_hint(
-            surface, [("W/S", "выбор"), ("Enter", "войти"), ("Мышь", "клик")], w // 2, foot_y, size=16,
-        )
+        foot_y = min(h - 26, panel_rect.bottom + 30)
+        hints = [("W/S", "выбор"), ("A/D", "изменить"), ("Esc", "назад")] if self.screen == "settings" else [("W/S", "выбор"), ("Enter", "войти"), ("Мышь", "клик")]
+        draw_keycap_hint(surface, hints, w // 2, foot_y, size=16)
         if self.screen == "main":
             draw_keycap_hint(
                 surface, [("WASD", "движение"), ("Shift", "рывок"), ("ЛКМ", "огонь"), ("Esc", "пауза")], w // 2, foot_y + 38, size=15,
@@ -372,6 +542,68 @@ class Menu:
             pygame.draw.polygon(surface, color, pts, width=3)
             pygame.draw.line(surface, color, (cx, cy - 9), (cx, cy + 7), 4)
             pygame.draw.circle(surface, color, (cx, cy + 14), 2)
+
+    def _draw_keybinds(self, surface: pygame.Surface, title_y: int) -> None:
+        w, h = surface.get_size()
+        rows, bind_rects, reset_rect, back_rect, meta = self._keybinds_layout(w, h)
+        mouse_pos = pygame.mouse.get_pos()
+
+        panel = pygame.Rect(
+            meta["x0"] - 22, meta["panel_top"],
+            meta["card_w"] * 2 + meta["gap_x"] + 44, meta["panel_bottom"] - meta["panel_top"],
+        )
+        draw_panel(surface, panel, accent=(85, 165, 255), alpha=232, radius=20)
+
+        draw_text(surface, "НАЗНАЧЕНИЕ КЛАВИШ", (w // 2, meta["title_top"]), meta["title_size"], family="title", bold=True,
+                  gradient=((225, 248, 255), (65, 145, 255)), glow=(50, 140, 255), spacing=2, anchor="midtop")
+        sub = "Нажмите на строку, затем клавишу или кнопку мыши. Esc при вводе — отмена."
+        draw_text(surface, sub, (w // 2, meta["sub_y"]), meta["sub_size"], (175, 198, 230), anchor="midtop", shadow=False)
+
+        for sec_idx, (sec_title, _) in enumerate(KEYBIND_SECTIONS):
+            cx_left = meta["x0"] + sec_idx * meta["col_gap"]
+            draw_text(surface, sec_title, (cx_left + 12, meta["headers_y"]), 17 if w >= 1100 and h >= 800 else 15,
+                      (125, 215, 255), bold=True, anchor="topleft", shadow=False)
+
+        n_col = meta["n_col"]
+        for i, action in enumerate(ACTION_ORDER):
+            col, r = divmod(i, n_col)
+            row_rect = pygame.Rect(
+                meta["x0"] + col * meta["col_gap"],
+                rows[i].y, meta["card_w"], rows[i].height,
+            )
+            bind_rect = bind_rects[i]
+            is_listening = self.listening_action == action
+            hovered = row_rect.collidepoint(mouse_pos) or i == self.selected
+            accent = (255, 185, 75) if is_listening else ((95, 205, 255) if hovered else (75, 120, 185))
+            draw_panel(surface, row_rect, accent=accent, alpha=246 if is_listening else 235, radius=10, brackets=False)
+
+            title_txt = ACTION_TITLES.get(action, action)
+            max_label_w = max(40, bind_rect.left - row_rect.left - 22)
+            lsz = 17 if row_rect.height >= 44 else 15
+            while lsz > 11 and text_width(title_txt, lsz, bold=True) > max_label_w:
+                lsz -= 1
+            draw_text(surface, title_txt, (row_rect.left + 12, row_rect.centery), lsz,
+                      (235, 244, 255), bold=True, anchor="midleft", shadow=False)
+
+            if is_listening:
+                b_label = "Нажмите..."
+            else:
+                b_label = self.keybinds.label(action, sep=" / ")
+            bsz = 15 if row_rect.height < 44 else 16
+            while bsz > 10 and text_width(b_label, bsz, bold=True) > bind_rect.width - 14:
+                bsz -= 1
+            draw_button(
+                surface, bind_rect, b_label,
+                accent=(255, 185, 75) if is_listening else (95, 165, 235),
+                hover=is_listening or hovered, enabled=True, size=bsz,
+            )
+
+        draw_button(surface, reset_rect, "По умолчанию", accent=(220, 165, 85),
+                    hover=reset_rect.collidepoint(mouse_pos), size=19 if w >= 1100 else 17)
+        draw_button(surface, back_rect, "Назад", accent=(95, 175, 255),
+                    hover=back_rect.collidepoint(mouse_pos), size=20 if w >= 1100 else 18)
+        draw_keycap_hint(surface, [("W/S", "строка"), ("Enter", "назначить"), ("Esc", "назад")],
+                         w // 2, meta["foot_y"], size=13 if w < 1000 else 14)
 
     def _draw_difficulty(self, surface: pygame.Surface, title_y: int) -> None:
         w, h = surface.get_size()

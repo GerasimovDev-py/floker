@@ -96,9 +96,13 @@ class PlanetUnlockAndVictoryTests(unittest.TestCase):
                 self.assertEqual(g.state, GALAXY_MAP)
                 self.assertIn(2, g.galaxy_map.unlocked_levels)
 
-                # На карте нажимаем Enter при выбранной планете 2 — стартует именно Уровень 2
+                # На карте нажимаем Enter при выбранной планете 2 -> выбор способности -> стартует Уровень 2
                 g.galaxy_map.selected_level = 2
                 pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
+                g._handle_events()
+                from floker.game import ABILITY_SELECT
+                self.assertEqual(g.state, ABILITY_SELECT)
+                pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_1))
                 g._handle_events()
                 self.assertEqual(g.state, PLAYING)
                 self.assertEqual(g.current_level, 2)

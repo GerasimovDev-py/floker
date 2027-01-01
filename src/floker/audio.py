@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pygame
 
+from .constants import BOSS_MISSILE_LOCK_MS
+
 SR = 44100  # студийная частота дискретизации для чистого качества звука
 
 
@@ -435,6 +437,51 @@ def _synth_gunshot(duration: float = 0.11, seed: int = 71, brightness: float = 1
     return out
 
 
+def _synth_missile_lock(duration: float = 2.3) -> list[float]:
+    """Звук наведения ракет на цель: ускоряющиеся радарные писки захвата, переходящие в сплошной тон захваченной цели."""
+    n = int(duration * SR)
+    beep_end = duration * 0.62
+
+    # Расписание коротких импульсов захвата (интервал между ними ускоряется — как у радара РЛС)
+    beeps: list[tuple[float, float, float]] = []
+    t_b = 0.0
+    interval = 0.28
+    freq = 940.0
+    while t_b < beep_end - 0.06:
+        b_dur = min(interval * 0.52, beep_end - t_b)
+        beeps.append((t_b, t_b + b_dur, freq))
+        t_b += interval
+        interval = max(0.068, interval * 0.83)
+        freq = min(1380.0, freq * 1.05)
+
+    out = []
+    phase = 0.0
+    for i in range(n):
+        t = i / SR
+        cur_freq = 0.0
+        env = 0.0
+        in_beep = False
+        for s0, s1, f in beeps:
+            if s0 <= t < s1:
+                local = t - s0
+                dur = s1 - s0
+                cur_freq = f
+                env = min(1.0, local / 0.004) * min(1.0, (dur - local) / 0.014)
+                in_beep = True
+                break
+        if not in_beep and beep_end <= t < duration - 0.05:
+            local = t - beep_end
+            span = duration - beep_end - 0.05
+            cur_freq = 1560.0 + 45.0 * math.sin(math.tau * 22.0 * t)
+            env = min(1.0, local / 0.012) * min(1.0, (span - local) / 0.035)
+
+        tail = min(1.0, max(0.0, (duration - t) / 0.05))
+        phase += math.tau * cur_freq / SR
+        sample = (math.sin(phase) + 0.22 * math.sin(2.0 * phase)) * env * tail
+        out.append(math.tanh(sample * 0.9))
+    return out
+
+
 _ASSET_VERSION = "6"
 
 
@@ -569,6 +616,7 @@ class SoundManager:
         self._missile_launch_snd: pygame.mixer.Sound | None = None
         self._gunshot_sounds: list[pygame.mixer.Sound] = []
         self._gunshot_rot = 0
+        self._missile_lock_snd: pygame.mixer.Sound | None = None
         self._music_loaded = False
 
         try:
@@ -599,6 +647,9 @@ class SoundManager:
                 for vi in range(5)
             ]
             self._missile_launch_snd = pygame.mixer.Sound(str(audio_dir / "rocket_launch.wav"))
+            self._missile_lock_snd = _samples_to_sound(
+                _synth_missile_lock(BOSS_MISSILE_LOCK_MS / 1000.0), 0.85
+            )
             self._music_path = str(audio_dir / "ambient_menu.wav")
             self.available = True
         except (pygame.error, OSError):
@@ -622,6 +673,8 @@ class SoundManager:
             snd.set_volume(self.sfx_volume * 0.34)
         if self._missile_launch_snd is not None:
             self._missile_launch_snd.set_volume(self.sfx_volume * 0.42)
+        if self._missile_lock_snd is not None:
+            self._missile_lock_snd.set_volume(self.sfx_volume * 0.85)
         for snd in self._gunshot_sounds:
             snd.set_volume(self.sfx_volume * 0.30)
 
@@ -680,6 +733,11 @@ class SoundManager:
         if self.available and self.sfx_volume > 0 and self._missile_launch_snd is not None:
             self._missile_launch_snd.play()
 
+    def play_missile_lock(self) -> None:
+        """Сигнал захвата цели и наведения ракет самонаведения на игрока."""
+        if self.available and self.sfx_volume > 0 and self._missile_lock_snd is not None:
+            self._missile_lock_snd.play()
+
     def play_rocket(self) -> None:
         if self.available and self.sfx_volume > 0:
             self._sounds["rocket"].play()
@@ -728,8 +786,15 @@ class SoundManager:
         self._music_loaded = False
 
     def pause_music(self) -> None:
+        """Выключает меню-музыку при входе в бой.
+
+        Используем `stop()` вместо `pygame.mixer.music.pause()`: в SDL_mixer вызов `Mix_PauseMusic`
+        имеет редкую гонку с Python GIL (главный поток ждёт замок микшера, аудиопоток — GIL),
+        из-за чего игра могла случайно зависнуть на кадре. Музыка остаётся загруженной (`_music_loaded`),
+        а `start_menu_music()` при возврате в меню запускает её заново.
+        """
         if self.available and self._music_loaded:
             try:
-                pygame.mixer.music.pause()
+                pygame.mixer.music.stop()
             except pygame.error:
                 pass

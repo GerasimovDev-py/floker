@@ -7,10 +7,14 @@ from ..constants import (
     BASE_HP_UPGRADE_AMOUNT,
     BASE_REPAIR_FRACTION,
     BASE_MAX_HP,
+    MAX_REROLLS_PER_WAVE,
     MAX_SQUAD_SOLDIERS,
     MAX_TURRETS,
     REROLL_BASE_COST,
     REROLL_STEP_COST,
+    WEAPON_BASE_DAMAGE,
+    WEAPON_BASE_DELAY,
+    WEAPON_CARD_PRICES,
     WEAPON_NAMES,
 )
 from ..systems.build import PlayerBuild
@@ -46,33 +50,57 @@ class UpgradeShopUI:
         self.choices: list[str] = []
         self.bought: set[str] = set()
         self.hovered: int | None = None
-        self.rerolls_done = 0
+        self.rerolls_done = 0       # суммарное число рероллов за уровень — определяет текущую цену
+        self.wave_rerolls = 0       # число рероллов в текущем магазине (после одной волны) — лимит 2
+        self.locked_from_prev = False  # карты достались из сохранённого набора прошлого магазина
+        self.save_cards = False     # игрок явно включил кнопку «Сохранить» для переноса карт на след. волну
         self._base_hp_now: int | None = None
         self._base_max_hp_now: int = BASE_MAX_HP
 
-    def open(self, wave_number: int, choices: list[str]) -> None:
+    def reset_level_rerolls(self) -> None:
+        """Сбрасывает накопленную стоимость рероллов при старте нового уровня (планеты)."""
+        self.rerolls_done = 0
+        self.wave_rerolls = 0
+
+    def open(self, wave_number: int, choices: list[str], locked: bool = False) -> None:
         self.wave_number = wave_number
         self.choices = list(choices)
         self.bought.clear()
         self.hovered = None
-        self.rerolls_done = 0
+        self.locked_from_prev = locked
+        # Сохранение карт не действует «вечно»: на каждую новую волну его нужно включить кнопкой заново
+        self.save_cards = False
+        # Цена реролла НЕ сбрасывается между волнами — сохраняется до конца уровня.
+        # Сбрасывается только счётчик рероллов внутри одной волны (лимит MAX_REROLLS_PER_WAVE).
+        self.wave_rerolls = 0
 
     def replace_choices(self, choices: list[str]) -> None:
         self.choices = list(choices)
         self.bought.clear()
         self.rerolls_done += 1
+        self.wave_rerolls += 1
 
     @property
     def reroll_cost(self) -> int:
         return REROLL_BASE_COST + REROLL_STEP_COST * self.rerolls_done
 
+    @property
+    def rerolls_left(self) -> int:
+        """Сколько рероллов ещё можно сделать после текущей волны (не больше 2)."""
+        return max(0, MAX_REROLLS_PER_WAVE - self.wave_rerolls)
+
     def mark_bought(self, index: int) -> None:
         if 0 <= index < len(self.choices):
             self.bought.add(self.choices[index])
 
+    def toggle_save_cards(self) -> bool:
+        """Переключает кнопку «Сохранить»: переносить ли текущие карты в магазин после следующей волны."""
+        self.save_cards = not self.save_cards
+        return self.save_cards
+
     def _layout(
         self, w: int, h: int
-    ) -> tuple[list[pygame.Rect], pygame.Rect, pygame.Rect, pygame.Rect, int]:
+    ) -> tuple[list[pygame.Rect], pygame.Rect, pygame.Rect, pygame.Rect, pygame.Rect, int]:
         cw = min(350, max(208, int(w * 0.265)))
         ch = min(405, max(315, int(h * 0.40)))
         gap = min(34, max(12, int(w * 0.025)))
@@ -83,21 +111,38 @@ class UpgradeShopUI:
 
         btn_y = card_y + ch + max(14, int(h * 0.02))
         btn_h = min(54, max(42, int(h * 0.055)))
-        bw = min(370, max(212, int(w * 0.27)))
-        gap_b = min(24, max(12, int(w * 0.018)))
-        total_bw = bw * 3 + gap_b * 2
+        gap_b = min(22, max(10, int(w * 0.014)))
+        bw = min(310, max(168, (w - 80 - 3 * gap_b) // 4))
+        total_bw = bw * 4 + gap_b * 3
         bx = (w - total_bw) // 2
         reroll_rect = pygame.Rect(bx, btn_y, bw, btn_h)
-        bank_rect = pygame.Rect(bx + bw + gap_b, btn_y, bw, btn_h)
-        next_rect = pygame.Rect(bx + 2 * (bw + gap_b), btn_y, bw, btn_h)
+        save_rect = pygame.Rect(bx + (bw + gap_b), btn_y, bw, btn_h)
+        bank_rect = pygame.Rect(bx + 2 * (bw + gap_b), btn_y, bw, btn_h)
+        next_rect = pygame.Rect(bx + 3 * (bw + gap_b), btn_y, bw, btn_h)
 
         bonus_y = btn_y + btn_h + 4
         footer_y = bonus_y + 32
-        return cards, reroll_rect, bank_rect, next_rect, max(footer_y, bonus_y + 26)
+        return cards, reroll_rect, save_rect, bank_rect, next_rect, max(footer_y, bonus_y + 26)
 
-    def handle_event(self, event: pygame.event.Event, w: int, h: int) -> str | None:
-        cards, reroll_rect, bank_rect, next_rect, _ = self._layout(w, h)
-        if event.type == pygame.KEYDOWN:
+    def handle_event(
+        self, event: pygame.event.Event, w: int, h: int, keybinds=None
+    ) -> str | None:
+        cards, reroll_rect, save_rect, bank_rect, next_rect, _ = self._layout(w, h)
+        if keybinds is not None:
+            # Назначаемые игроком клавиши/кнопки мыши для магазина
+            for action, result in (
+                ("buy_1", "buy:0"),
+                ("buy_2", "buy:1"),
+                ("buy_3", "buy:2"),
+                ("bank", "bank"),
+                ("reroll", "reroll"),
+                ("save_cards", "toggle_save"),
+                ("next_wave", "next"),
+            ):
+                if keybinds.matches_event(action, event):
+                    return result
+            # Клики мышью по картам и кнопкам продолжают работать независимо от горячих клавиш ниже
+        elif event.type == pygame.KEYDOWN:
             if event.key in (pygame.K_1, pygame.K_KP1):
                 return "buy:0"
             if event.key in (pygame.K_2, pygame.K_KP2):
@@ -108,17 +153,21 @@ class UpgradeShopUI:
                 return "bank"
             if event.key == pygame.K_r:
                 return "reroll"
+            if event.key == pygame.K_s:
+                return "toggle_save"
             if event.key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_ESCAPE, pygame.K_KP_ENTER):
                 return "next"
-        elif event.type == pygame.MOUSEMOTION:
+        if event.type == pygame.MOUSEMOTION:
             self.hovered = None
             for i, r in enumerate(cards):
                 if r.collidepoint(event.pos):
                     self.hovered = i
                     break
-        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             if reroll_rect.collidepoint(event.pos):
                 return "reroll"
+            if save_rect.collidepoint(event.pos):
+                return "toggle_save"
             if bank_rect.collidepoint(event.pos):
                 return "bank"
             if next_rect.collidepoint(event.pos):
@@ -146,7 +195,7 @@ class UpgradeShopUI:
         overlay.fill((5, 10, 24, 230))
         surface.blit(overlay, (0, 0))
 
-        cards, reroll_rect, bank_rect, next_rect, footer_y = self._layout(w, h)
+        cards, reroll_rect, save_rect, bank_rect, next_rect, footer_y = self._layout(w, h)
         mouse_pos = pygame.mouse.get_pos()
 
         draw_text(
@@ -154,7 +203,13 @@ class UpgradeShopUI:
             family="title", bold=True, gradient=((255, 246, 205), (255, 175, 65)),
             glow=(210, 135, 35), spacing=1, anchor="midtop",
         )
-        if build.weapon_chosen:
+        if self.save_cards:
+            subtitle = "Сохранение включено: эти карты останутся и после следующей волны"
+            sub_color = (125, 245, 165)
+        elif self.locked_from_prev:
+            subtitle = "Эти карты вы сохранили с прошлого магазина"
+            sub_color = (135, 232, 255)
+        elif build.weapon_chosen:
             subtitle = f"Оружие закреплено до конца уровня: {WEAPON_NAMES[build.weapon]}. В наградах только модули."
             sub_color = (135, 232, 255)
         else:
@@ -244,44 +299,71 @@ class UpgradeShopUI:
                 draw_text(surface, cost_label, (gx + 24, chip.centery), 19,
                           (255, 226, 115) if can_afford else (248, 132, 132), bold=True, anchor="midleft", shadow=False)
 
-        # Кнопки: Реролл | Сохранить в банк | Следующая волна
-        reroll_ok = credits >= self.reroll_cost
+        # Кнопки: Реролл | Сохранить (карты) | В банк | Следующая волна
+        reroll_ok = credits >= self.reroll_cost and self.rerolls_left > 0
+        reroll_label = "Реролл: лимит" if self.rerolls_left <= 0 else f"Реролл ({self.reroll_cost})"
+        reroll_size = 20
+        while reroll_size > 13 and text_width(reroll_label, reroll_size, bold=True) + 50 > reroll_rect.width:
+            reroll_size -= 1
         draw_button(
-            surface, reroll_rect, f"Реролл ({self.reroll_cost})", accent=CATEGORY_COLORS["reroll"],
-            hover=reroll_rect.collidepoint(mouse_pos) and reroll_ok, enabled=reroll_ok, size=20, icon_key="reroll",
-        )
-        bank_ok = credits > 0
-        draw_button(
-            surface, bank_rect, f"Сохранить в банк" if credits == 0 else f"В банк: +{credits}",
-            accent=CATEGORY_COLORS["bank"], hover=bank_rect.collidepoint(mouse_pos) and bank_ok,
-            enabled=bank_ok, size=20, icon_key="bank",
-        )
-        draw_button(
-            surface, next_rect, f"Волна {self.wave_number + 1} →", accent=(95, 175, 255),
-            hover=next_rect.collidepoint(mouse_pos), enabled=True, size=22,
+            surface, reroll_rect, reroll_label, accent=CATEGORY_COLORS["reroll"],
+            hover=reroll_rect.collidepoint(mouse_pos) and reroll_ok, enabled=reroll_ok, size=reroll_size, icon_key="reroll",
         )
 
-        # Подпись про бонус +5% строго под кнопкой «Сохранить в банк»
-        bonus_preview = max(1, round(credits * BANK_DEPOSIT_BONUS)) if credits > 0 else 0
-        bonus_caption = (
-            f"+5% к банку → +{credits + bonus_preview}"
-            if credits > 0 else
-            "+5% к каждому пополнению"
+        save_label = "Сохранено" if self.save_cards else "Сохранить"
+        save_size = 20
+        while save_size > 13 and text_width(save_label, save_size, bold=True) + 24 > save_rect.width:
+            save_size -= 1
+        draw_button(
+            surface, save_rect, save_label,
+            accent=(95, 235, 145) if self.save_cards else (125, 165, 230),
+            hover=save_rect.collidepoint(mouse_pos) or self.save_cards, enabled=True, size=save_size,
         )
-        draw_text(surface, bonus_caption, (bank_rect.centerx, bank_rect.bottom + 6), 14, (115, 248, 210), bold=True, anchor="midtop", shadow=False)
-        draw_text(surface, "Новые карты (R)", (reroll_rect.centerx, reroll_rect.bottom + 6), 14, (168, 188, 218), anchor="midtop", shadow=False)
+
+        bank_ok = credits > 0
+        bank_label = f"В банк: +{credits}" if credits > 0 else "В банк"
+        bank_size = 20
+        while bank_size > 13 and text_width(bank_label, bank_size, bold=True) + 50 > bank_rect.width:
+            bank_size -= 1
+        draw_button(
+            surface, bank_rect, bank_label,
+            accent=CATEGORY_COLORS["bank"], hover=bank_rect.collidepoint(mouse_pos) and bank_ok,
+            enabled=bank_ok, size=bank_size, icon_key="bank",
+        )
+        next_label = f"Волна {self.wave_number + 1} →"
+        next_size = 21
+        while next_size > 13 and text_width(next_label, next_size, bold=True) + 24 > next_rect.width:
+            next_size -= 1
+        draw_button(
+            surface, next_rect, next_label, accent=(95, 175, 255),
+            hover=next_rect.collidepoint(mouse_pos), enabled=True, size=next_size,
+        )
+
+        # Компактные подписи под кнопками — подгоняются под ширину своей кнопки
+        bonus_preview = max(1, round(credits * BANK_DEPOSIT_BONUS)) if credits > 0 else 0
+        captions = [
+            (reroll_rect, f"Осталось {self.rerolls_left}/{MAX_REROLLS_PER_WAVE} (R)", (168, 188, 218)),
+            (save_rect, "Карты сохранятся (S)" if self.save_cards else "Оставить карты (S)",
+             (125, 245, 165) if self.save_cards else (168, 188, 218)),
+            (bank_rect, f"+5% → итого {credits + bonus_preview}" if credits > 0 else "+5% к банку", (115, 248, 210)),
+        ]
+        for rect_c, text_c, col_c in captions:
+            csz = 13
+            while csz > 10 and text_width(text_c, csz, bold=True) > rect_c.width - 8:
+                csz -= 1
+            draw_text(surface, text_c, (rect_c.centerx, rect_c.bottom + 6), csz, col_c, bold=True, anchor="midtop", shadow=False)
 
         # Нижняя строка статуса или капов подсказок
         note_y = min(h - 22, max(footer_y, bank_rect.bottom + 44))
         note = status_note
         if note:
-            col = (255, 215, 115) if ("Недостаточно" in note or "уже куплено" in note) else (165, 235, 255)
+            col = (255, 215, 115) if ("Недостаточно" in note or "уже куплено" in note or "Лимит" in note) else (165, 235, 255)
             note_size = min(18, max(13, int((w - 80) / max(1, len(note)) * 1.65)))
             draw_text(surface, note, (w // 2, note_y), note_size, col, bold=True, shadow=True, anchor="midtop")
         else:
             draw_keycap_hint(
                 surface,
-                [("1/2/3", "купить"), ("R", "реролл"), ("B", "в банк"), ("Enter", "к волне")],
+                [("1/2/3", "купить"), ("R", "реролл"), ("S", "сохранить"), ("B", "в банк"), ("Enter", "к волне")],
                 w // 2, note_y + 8, size=15,
             )
 
@@ -305,6 +387,8 @@ class UpgradeShopUI:
         return lines, desc_y, line_step, level_y, preview_top
 
     def _effect_preview(self, key: str, build: PlayerBuild) -> str:
+        if key in WEAPON_CARD_PRICES:
+            return f"Урон {WEAPON_BASE_DAMAGE[key]} · раз в {WEAPON_BASE_DELAY[key]} мс"
         lvl = build.levels.get(key, 0)
         if key == "move_speed":
             return f"Скорость: {round(100 * 1.15 ** lvl)}% → {round(100 * 1.15 ** (lvl + 1))}%"

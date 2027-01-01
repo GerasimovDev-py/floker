@@ -76,7 +76,90 @@ STATION_UPGRADES: dict[str, dict] = {
         "player_cost": 24,
         "accent": (195, 135, 255),
     },
+    # === Дорогие улучшения активных способностей (вкладка «Способности») ===
+    "swarm_cd": {
+        "name": "РОЙ: перезарядка",
+        "desc": "Дорогое улучшение активной способности «РОЙ». Постоянно уменьшает время перезарядки роя во всех уровнях.",
+        "icon": "fire_rate",
+        "req_level": 2,
+        "base_cost": 700,
+        "step_cost": 550,
+        "player_cost": 40,
+        "max_level": 5,
+        "accent": (255, 172, 75),
+    },
+    "swarm_damage": {
+        "name": "РОЙ: урон ракет",
+        "desc": "Дорогое улучшение «РОЙ». Увеличивает урон каждой маленькой ракеты роя на +15% за уровень.",
+        "icon": "rocket",
+        "req_level": 3,
+        "base_cost": 750,
+        "step_cost": 600,
+        "player_cost": 40,
+        "max_level": 5,
+        "accent": (255, 172, 75),
+    },
+    "shield_dur": {
+        "name": "Щит: длительность",
+        "desc": "Дорогое улучшение «Энергетический щит». Увеличивает время действия щита на корабле и базе на +1 с за уровень.",
+        "icon": "st_hp",
+        "req_level": 3,
+        "base_cost": 800,
+        "step_cost": 650,
+        "player_cost": 45,
+        "max_level": 4,
+        "accent": (198, 115, 255),
+    },
+    "shield_cd": {
+        "name": "Щит: перезарядка",
+        "desc": "Дорогое улучшение «Энергетический щит». Уменьшает перезарядку энергетического щита на 8% за уровень.",
+        "icon": "fire_rate",
+        "req_level": 2,
+        "base_cost": 700,
+        "step_cost": 550,
+        "player_cost": 40,
+        "max_level": 5,
+        "accent": (198, 115, 255),
+    },
+    "striker_cd": {
+        "name": "Штурмовик: перезарядка",
+        "desc": "Дорогое улучшение «Помощь штурмовика». Уменьшает перезарядку вызова штурмовиков на 8% за уровень.",
+        "icon": "fire_rate",
+        "req_level": 2,
+        "base_cost": 650,
+        "step_cost": 520,
+        "player_cost": 40,
+        "max_level": 5,
+        "accent": (90, 195, 255),
+    },
+    "striker_count": {
+        "name": "Штурмовик: количество",
+        "desc": "Дорогое улучшение «Помощь штурмовика». Призывает дополнительных штурмовиков: уже 1-й уровень призывает двух штурмовиков, которые атакуют разные цели.",
+        "icon": "squad",
+        "req_level": 5,
+        "base_cost": 1200,
+        "step_cost": 1000,
+        "player_cost": 50,
+        "max_level": 3,
+        "accent": (90, 195, 255),
+    },
+    "striker_damage": {
+        "name": "Штурмовик: урон",
+        "desc": "Дорогое улучшение «Помощь штурмовика». Увеличивает урон синих снарядов турели штурмовика на +20% за уровень.",
+        "icon": "damage",
+        "req_level": 3,
+        "base_cost": 700,
+        "step_cost": 550,
+        "player_cost": 40,
+        "max_level": 5,
+        "accent": (90, 195, 255),
+    },
 }
+
+BASE_STATION_STATS: tuple[str, ...] = ("ship_hp", "ship_speed", "bullet_speed", "dash_cooldown", "dash_range")
+ABILITY_STATION_STATS: tuple[str, ...] = (
+    "swarm_cd", "swarm_damage", "shield_dur", "shield_cd", "striker_cd", "striker_count", "striker_damage",
+)
 
 
 def station_upgrade_cost(stat_id: str, stat_level: int, player_level: int) -> int:
@@ -104,6 +187,18 @@ def station_effect_value(stat_id: str, level: int) -> float:
         return min(0.60, STATION_DASH_CD_REDUCTION_PER_LVL * level) * 100.0
     if stat_id == "dash_range":
         return STATION_DASH_RANGE_PER_LVL * level * 100.0
+    if stat_id in ("swarm_cd", "shield_cd"):
+        return -8.0 * level
+    if stat_id == "striker_cd":
+        return -8.0 * level
+    if stat_id == "swarm_damage":
+        return 15.0 * level
+    if stat_id == "striker_damage":
+        return 20.0 * level
+    if stat_id == "shield_dur":
+        return float(level)
+    if stat_id == "striker_count":
+        return 1.0 + level
     return 0.0
 
 
@@ -120,6 +215,14 @@ def station_effect_label(stat_id: str, level: int) -> str:
         return f"-{v:.0f}% КД"
     if stat_id == "dash_range":
         return f"+{v:.0f}% дальн."
+    if stat_id in ("swarm_cd", "shield_cd", "striker_cd"):
+        return f"{int(round(v))}% КД"
+    if stat_id in ("swarm_damage", "striker_damage"):
+        return f"+{int(round(v))}% ур."
+    if stat_id == "shield_dur":
+        return f"+{int(round(v))} с щита"
+    if stat_id == "striker_count":
+        return f"{int(round(v))} штурм."
     return ""
 
 

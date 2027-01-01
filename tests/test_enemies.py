@@ -158,7 +158,8 @@ class EnemyWaveAndCombatTests(unittest.TestCase):
         self.assertEqual(WaveManager.enemy_quota(1, 15), 15)
         quotas = [WaveManager.enemy_quota(1, w) for w in range(2, 16)]
         self.assertTrue(all(b > a for a, b in zip(quotas, quotas[1:])))
-        self.assertEqual(WaveManager.enemy_quota(2, 2), 2, "открытые планеты также запускают полноценные волны")
+        self.assertEqual(WaveManager.enemy_quota(2, 2), 0, "на планете 2 нет истребителей уровня 1 — там разбойники")
+        self.assertEqual(WaveManager.enemy_quota(1, 2), 2)
 
         w = WaveManager(level=1)
         w.wave = 2

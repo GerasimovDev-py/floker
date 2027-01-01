@@ -12,14 +12,15 @@ from ..constants import (
     FIRE_RATE_FACTOR,
     MIN_SHOOT_DELAY,
 )
-from ..sprites import get_buff_glow, get_buff_sprite
+from ..sprites import get_buff_glow, get_buff_sprite, get_heal_buff_glow, get_heal_buff_sprite
 from ..textures import blit_anim_frame
 
 
 class Buff:
-    """Падающий бонус на экране."""
+    """Падающий бонус на экране: `kind="fire_rate"` — скорострельность, `kind="heal"` — лечение +15 HP."""
 
-    def __init__(self, x: int, y: float | None = None) -> None:
+    def __init__(self, x: int, y: float | None = None, kind: str = "fire_rate") -> None:
+        self.kind = kind
         self.rect = pygame.Rect(x, round(-BUFF_SIZE if y is None else y), BUFF_SIZE, BUFF_SIZE)
         self.y = float(self.rect.y)
 
@@ -32,6 +33,16 @@ class Buff:
 
     def draw(self, surface: pygame.Surface) -> None:
         now = pygame.time.get_ticks()
+        if self.kind == "heal":
+            pulse = 1.0 + 0.16 * math.sin(now * 0.009)
+            glow_size = round(74 * pulse)
+            glow = pygame.transform.smoothscale(get_heal_buff_glow(), (glow_size, glow_size))
+            surface.blit(glow, glow.get_rect(center=self.rect.center), special_flags=pygame.BLEND_RGB_ADD)
+            ring_r = round(22 + 3 * math.sin(now * 0.009))
+            pygame.draw.circle(surface, (75, 230, 125), self.rect.center, max(12, ring_r), width=2)
+            badge = get_heal_buff_sprite()
+            surface.blit(badge, badge.get_rect(center=self.rect.center))
+            return
         if not blit_anim_frame(surface, "buff_pulse", now // 60, self.rect.center, additive=True):
             pulse = 1.0 + 0.14 * math.sin(now * 0.007)
             glow_size = round(72 * pulse)

@@ -1,15 +1,15 @@
-; Скрипт Inno Setup 6 для игры Floker.
-; Собирает полноценный мастер установки FlokerSetup_1.0.0.exe:
-;  - русский и английский интерфейс (по умолчанию русский);
-;  - установка по умолчанию в папку пользователя без запроса UAC (%LOCALAPPDATA%\Programs\Floker),
-;    с возможностью выбрать «для всех пользователей» (Program Files) — сохранения и звук всё равно пишутся в профиль;
-;  - ярлыки с фирменной иконкой на рабочем столе и в меню «Пуск»;
-;  - запись в системный список «Установка и удаление программ» с корректным деинсталлятором;
-;  - Restart Manager корректно закрывает запущенную копию игры при обновлении или удалении (через WM_CLOSE, без жёсткого снятия);
-;  - автозапуск игры после установки от имени обычного пользователя.
+﻿; РЎРєСЂРёРїС‚ Inno Setup 6 РґР»СЏ РёРіСЂС‹ Floker.
+; РЎРѕР±РёСЂР°РµС‚ РїРѕР»РЅРѕС†РµРЅРЅС‹Р№ РјР°СЃС‚РµСЂ СѓСЃС‚Р°РЅРѕРІРєРё FlokerSetup_1.5.0.exe:
+;  - СЂСѓСЃСЃРєРёР№ Рё Р°РЅРіР»РёР№СЃРєРёР№ РёРЅС‚РµСЂС„РµР№СЃ (РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ СЂСѓСЃСЃРєРёР№);
+;  - СѓСЃС‚Р°РЅРѕРІРєР° РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ РІ РїР°РїРєСѓ РїРѕР»СЊР·РѕРІР°С‚РµР»СЏ Р±РµР· Р·Р°РїСЂРѕСЃР° UAC (%LOCALAPPDATA%\Programs\Floker),
+;    СЃ РІРѕР·РјРѕР¶РЅРѕСЃС‚СЊСЋ РІС‹Р±СЂР°С‚СЊ В«РґР»СЏ РІСЃРµС… РїРѕР»СЊР·РѕРІР°С‚РµР»РµР№В» (Program Files) вЂ” СЃРѕС…СЂР°РЅРµРЅРёСЏ Рё Р·РІСѓРє РІСЃС‘ СЂР°РІРЅРѕ РїРёС€СѓС‚СЃСЏ РІ РїСЂРѕС„РёР»СЊ;
+;  - СЏСЂР»С‹РєРё СЃ С„РёСЂРјРµРЅРЅРѕР№ РёРєРѕРЅРєРѕР№ РЅР° СЂР°Р±РѕС‡РµРј СЃС‚РѕР»Рµ Рё РІ РјРµРЅСЋ В«РџСѓСЃРєВ»;
+;  - Р·Р°РїРёСЃСЊ РІ СЃРёСЃС‚РµРјРЅС‹Р№ СЃРїРёСЃРѕРє В«РЈСЃС‚Р°РЅРѕРІРєР° Рё СѓРґР°Р»РµРЅРёРµ РїСЂРѕРіСЂР°РјРјВ» СЃ РєРѕСЂСЂРµРєС‚РЅС‹Рј РґРµРёРЅСЃС‚Р°Р»Р»СЏС‚РѕСЂРѕРј;
+;  - Restart Manager РєРѕСЂСЂРµРєС‚РЅРѕ Р·Р°РєСЂС‹РІР°РµС‚ Р·Р°РїСѓС‰РµРЅРЅСѓСЋ РєРѕРїРёСЋ РёРіСЂС‹ РїСЂРё РѕР±РЅРѕРІР»РµРЅРёРё РёР»Рё СѓРґР°Р»РµРЅРёРё (С‡РµСЂРµР· WM_CLOSE, Р±РµР· Р¶С‘СЃС‚РєРѕРіРѕ СЃРЅСЏС‚РёСЏ);
+;  - Р°РІС‚РѕР·Р°РїСѓСЃРє РёРіСЂС‹ РїРѕСЃР»Рµ СѓСЃС‚Р°РЅРѕРІРєРё РѕС‚ РёРјРµРЅРё РѕР±С‹С‡РЅРѕРіРѕ РїРѕР»СЊР·РѕРІР°С‚РµР»СЏ.
 
 #define MyAppName "Floker"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.5.0"
 #define MyAppPublisher "Floker"
 #define MyAppExeName "Floker.exe"
 #define SourceDir "..\dist\Floker"
@@ -25,7 +25,7 @@ UninstallDisplayName={#MyAppName}
 UninstallDisplayIcon={app}\{#MyAppExeName}
 VersionInfoVersion={#MyAppVersion}
 VersionInfoCompany={#MyAppPublisher}
-VersionInfoDescription=Установщик игры Floker
+VersionInfoDescription=РЈСЃС‚Р°РЅРѕРІС‰РёРє РёРіСЂС‹ Floker
 VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
 DefaultDirName={autopf}\Floker
@@ -62,9 +62,11 @@ Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\audio\Cannon_License.txt"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 
 [Icons]
-Name: "{group}\Floker — Играть"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"
+Name: "{group}\Floker вЂ” РРіСЂР°С‚СЊ"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"
 Name: "{group}\{cm:UninstallProgram,Floker}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Floker"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,Floker}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+
+

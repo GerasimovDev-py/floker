@@ -174,8 +174,11 @@ class PersistentProfileTests(unittest.TestCase):
             self.assertEqual(game.menu.difficulty, "hard")
             self.assertEqual(game.bank_storage.get_difficulty(), "hard")
 
-            # Начинаем уровень, выходим через паузу в главное меню
+            # Начинаем уровень (выбор способности -> старт), выходим через паузу в главное меню
             self._keys(pygame.K_RETURN)
+            self._step(game)
+            self.assertEqual(game.state, "ability_select")
+            self._keys(pygame.K_1)
             self._step(game)
             self.assertEqual(game.state, PLAYING)
             self._keys(pygame.K_ESCAPE)
@@ -236,8 +239,8 @@ class PersistentProfileTests(unittest.TestCase):
             self.assertEqual(game.menu.difficulty, "normal")
             self.assertEqual(BankStorage(self.save_path).get_difficulty(), "normal")
 
-            # Строка 2 — громкость звуков (+10), строка 3 — громкость музыки (-10)
-            self._keys(pygame.K_DOWN, pygame.K_DOWN, pygame.K_RIGHT)
+            # Строка 3 — громкость звуков (+10), строка 4 — громкость музыки (-10)
+            self._keys(pygame.K_DOWN, pygame.K_DOWN, pygame.K_DOWN, pygame.K_RIGHT)
             self._step(game)
             self._keys(pygame.K_DOWN, pygame.K_LEFT)
             self._step(game)
@@ -245,7 +248,7 @@ class PersistentProfileTests(unittest.TestCase):
             self.assertEqual(game.menu.music_volume, 20)
 
             # Строка 1 — разрешение (сдвигаем на следующее в списке)
-            self._keys(pygame.K_UP, pygame.K_UP, pygame.K_RIGHT)
+            self._keys(pygame.K_UP, pygame.K_UP, pygame.K_UP, pygame.K_RIGHT)
             self._step(game)
             self.assertEqual(game.menu.resolution_index, target_res_index + 1)
             self.assertEqual(game.screen.get_size(), RESOLUTIONS[target_res_index + 1])
@@ -298,24 +301,30 @@ class PersistentProfileTests(unittest.TestCase):
 
 
 class EconomyAndWaveTests(unittest.TestCase):
-    def test_wave_one_payout_allows_two_plus_meaningful_upgrades(self) -> None:
-        wave_one_payout = WAVE_BASE_COUNT * CREDITS_PER_KILL + WAVE_BONUS_BASE + WAVE_BONUS_STEP
-        lvl0_costs = sorted(get_upgrade_cost(key, PlayerBuild()) for key in UPGRADE_PRICES)
+    def test_wave_economy_prevents_buying_three_upgrades_per_wave(self) -> None:
+        from floker.constants import ENEMY_KILL_CREDITS, wave_clear_bonus
+
         build = PlayerBuild()
-        # После 1-й волны игрок может купить минимум два дешёвых улучшения или одно сильное (турель/ширину залпа)
-        self.assertGreaterEqual(wave_one_payout, lvl0_costs[0] + lvl0_costs[1])
-        self.assertGreaterEqual(wave_one_payout, get_upgrade_cost("turret", build))
-        self.assertGreaterEqual(wave_one_payout, get_upgrade_cost("spread", build))
-        # Даже при частичной зачистке (половина астероидов) хватает на полезную карту
-        partial = (WAVE_BASE_COUNT // 2) * CREDITS_PER_KILL + WAVE_BONUS_BASE + WAVE_BONUS_STEP
-        self.assertGreaterEqual(partial, get_upgrade_cost("damage", build))
-        # При любой тройке карт в первом магазине хотя бы две карты можно купить на награду за волну
-        from itertools import combinations
-        from floker.systems.upgrades import is_upgrade_available
-        pool = [k for k in UPGRADE_PRICES if is_upgrade_available(k, build, allow_repair=True)] + ["minigun", "rocket"]
-        for trio in combinations(pool, 3):
-            affordable = sum(1 for k in trio if get_upgrade_cost(k, build) <= wave_one_payout)
-            self.assertGreaterEqual(affordable, 2, f"после 1-й волны почти ничего нельзя купить для карт {trio}")
+        wave_one_payout = WAVE_BASE_COUNT * CREDITS_PER_KILL + wave_clear_bonus(1)
+        lvl0_costs = sorted(get_upgrade_cost(key, PlayerBuild()) for key in UPGRADE_PRICES)
+        # На 1-й волне повышенная награда позволяет купить сильное улучшение или 2 дешёвых, но не 3 сразу
+        self.assertGreaterEqual(wave_one_payout, get_upgrade_cost("damage", build))
+        self.assertLess(wave_one_payout, sum(lvl0_costs[:3]))
+
+        # На 2-й волне тоже повышенный бонус — доход ощутимо больше базового 26+4*w
+        wave_two_payout = (WAVE_BASE_COUNT + WAVE_COUNT_STEP) * CREDITS_PER_KILL + wave_clear_bonus(2) + 2 * ENEMY_KILL_CREDITS
+        self.assertGreater(wave_clear_bonus(1), WAVE_BONUS_BASE + WAVE_BONUS_STEP * 1)
+        self.assertGreater(wave_clear_bonus(2), WAVE_BONUS_BASE + WAVE_BONUS_STEP * 2)
+        self.assertGreater(wave_two_payout, 110)
+
+        # Самые мощные улучшения стоят дороже слабых и вспомогательных; отряд дешевле турели
+        cost = lambda key: get_upgrade_cost(key, build)
+        self.assertGreater(cost("spread"), cost("fire_rate"))
+        self.assertGreater(cost("fire_rate"), cost("damage"))
+        self.assertGreater(cost("damage"), cost("move_speed"))
+        self.assertGreater(cost("turret"), cost("squad"))
+        self.assertGreater(cost("squad"), 30)
+        self.assertEqual(cost("repair"), cost("base_hp") * 2)
 
     def test_waves_grow_in_count_speed_and_spawn_density(self) -> None:
         waves = WaveManager()

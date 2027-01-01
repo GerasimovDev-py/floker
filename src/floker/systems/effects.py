@@ -143,6 +143,23 @@ class ParticleSystem:
         })
         self._trim()
 
+    def add_heal_burst(self, x: float, y: float) -> None:
+        """Зелёная вспышка и частицы при подборе баффа лечения корабля."""
+        for _ in range(18):
+            ang = random.uniform(0, math.tau)
+            spd = random.uniform(1.2, 4.8)
+            life = random.randint(16, 30)
+            self.particles.append({
+                "x": float(x), "y": float(y),
+                "vx": math.cos(ang) * spd, "vy": math.sin(ang) * spd - 0.8,
+                "life": life, "max_life": life, "r": random.uniform(2.4, 4.6), "kind": "heal",
+            })
+        self.shockwaves.append({
+            "x": x, "y": y, "r0": 6, "r1": 54, "life": 16, "max_life": 16,
+            "color": (95, 250, 145),
+        })
+        self._trim()
+
     def add_player_hit(self, x: float, y: float) -> None:
         for _ in range(22):
             ang = random.uniform(0, math.tau)
@@ -167,7 +184,8 @@ class ParticleSystem:
         self.animations.clear()
 
     def _draw_particle_sprite(self, surface: pygame.Surface, p: dict, t: float) -> bool:
-        src = get_texture(_PARTICLE_FILES[p["kind"]])
+        path = _PARTICLE_FILES.get(p["kind"])
+        src = get_texture(path) if path is not None else None
         if src is None:
             return False
         kind = p["kind"]
@@ -253,6 +271,8 @@ class ParticleSystem:
                 pygame.draw.circle(surface, (round(205 * t), round(95 * t), 255), (round(p["x"]), round(p["y"])), max(1, round(p["r"] * t)))
             elif kind == "cyan":
                 pygame.draw.circle(surface, (round(60 * t), round(190 * t), round(255 * t)), (round(p["x"]), round(p["y"])), max(1, round(p["r"] * t)))
+            elif kind == "heal":
+                pygame.draw.circle(surface, (round(70 * t + 30), round(255 * t), round(125 * t)), (round(p["x"]), round(p["y"])), max(1, round(p["r"] * t)))
             else:
                 pygame.draw.circle(surface, (255, round(210 * t + 30), round(110 * t)), (round(p["x"]), round(p["y"])), max(1, round(p["r"])))
         self.particles = alive

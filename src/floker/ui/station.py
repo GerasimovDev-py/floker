@@ -6,9 +6,12 @@ import math
 
 import pygame
 
+from ..constants import MAX_STATION_UPGRADE_LEVEL
 from ..sprites import get_player_ship_hd_sprite, make_glow_texture
 from ..systems.bank import BankStorage
 from ..systems.progression import (
+    ABILITY_STATION_STATS,
+    BASE_STATION_STATS,
     STATION_UPGRADES,
     is_station_upgrade_maxed,
     is_station_upgrade_unlocked,
@@ -55,7 +58,9 @@ class SpaceStationUI:
     """Страница Космической станции слева «Улучшения», справа корабль «Выбрано» и пустые слоты продажи."""
 
     def __init__(self) -> None:
+        self.tab = 0
         self.selected = 0
+        self._tab_rects: list[pygame.Rect] = []
         self._cards: list[pygame.Rect] = []
         self._back_rect = pygame.Rect(0, 0, 200, 46)
         self.note_text = ""
@@ -67,12 +72,17 @@ class SpaceStationUI:
         self._detail_rect = pygame.Rect(0, 0, 0, 0)
 
     def open(self) -> None:
+        self.tab = 0
+        self.selected = 0
         self.note_text = ""
         self.note_until = 0
 
-    @staticmethod
-    def _stat_keys() -> list[str]:
-        return list(STATION_UPGRADES.keys())
+    def _stat_keys(self) -> list[str]:
+        return list(BASE_STATION_STATS if self.tab == 0 else ABILITY_STATION_STATS)
+
+    def _switch_tab(self, tab: int) -> None:
+        self.tab = 1 if tab else 0
+        self.selected = 0
 
     def _buy_index(self, index: int, storage: BankStorage) -> str:
         keys = self._stat_keys()
@@ -107,6 +117,9 @@ class SpaceStationUI:
         if event.type == pygame.KEYDOWN:
             if event.key == pygame.K_ESCAPE:
                 return "back"
+            if event.key == pygame.K_TAB:
+                self._switch_tab(1 - self.tab)
+                return "ui"
             if event.key in (pygame.K_UP, pygame.K_w):
                 self.selected = (self.selected - 1) % count
                 return "ui"
@@ -127,6 +140,10 @@ class SpaceStationUI:
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             if self._back_rect.collidepoint(event.pos):
                 return "back"
+            for ti, tr in enumerate(self._tab_rects):
+                if tr.collidepoint(event.pos):
+                    self._switch_tab(ti)
+                    return "ui"
             for idx, rect in enumerate(self._cards):
                 if rect.collidepoint(event.pos):
                     self.selected = idx
@@ -182,32 +199,48 @@ class SpaceStationUI:
         panel_top = 96 if compact else 110
         panel_left = pygame.Rect(26 if compact else 30, panel_top, min(600, int(w * 0.44)), bottom_bar_top - panel_top - 10)
         draw_panel(surface, panel_left, accent=(95, 180, 255), alpha=236, radius=16)
-        draw_text(surface, "Улучшения", (panel_left.left + 18, panel_left.top + 12), 23 if compact else 26, (220, 240, 255),
+        draw_text(surface, "Улучшения", (panel_left.left + 18, panel_left.top + 8), 22 if compact else 24, (220, 240, 255),
                   bold=True, anchor="topleft")
-        if not compact:
-            draw_text(surface, "Базовые характеристики корабля — постоянные бонусы за кредиты банка",
-                      (panel_left.left + 20, panel_left.top + 44), 13, (155, 184, 218), anchor="topleft", shadow=False)
+
+        # Вкладки: «Корабль» (базовые статы) и «Способности» (дорогие улучшения активных способностей)
+        tab_y = panel_left.top + (36 if compact else 40)
+        tab_w = min(210, (panel_left.width - 44) // 2)
+        self._tab_rects = [
+            pygame.Rect(panel_left.left + 16, tab_y, tab_w, 32),
+            pygame.Rect(panel_left.left + 22 + tab_w, tab_y, tab_w, 32),
+        ]
+        for ti, lbl in enumerate(("Корабль", f"Способности ({len(ABILITY_STATION_STATS)})")):
+            draw_button(surface, self._tab_rects[ti], lbl, accent=(95, 195, 255) if self.tab == ti else (110, 130, 175),
+                        hover=self._tab_rects[ti].collidepoint(mouse) or self.tab == ti, size=14 if compact else 15)
 
         keys = self._stat_keys()
-        header_h = 54 if compact else 70
+        n_cards = len(keys)
+        header_h = 84
         area_top = panel_left.top + header_h
         avail_h = panel_left.bottom - area_top - 12
         gap = 8
 
-        # Высота панели описания вычисляется строго под её текст — пустого хвоста не остаётся,
-        # а вся освободившаяся высота отдаётся карточкам с крупными иконками
         detail_w = panel_left.width - 28
         wrap_sz = 14 if detail_w >= 440 else 12
         sel_id_pre = keys[self.selected % len(keys)]
         desc_lines = _wrap_words(STATION_UPGRADES[sel_id_pre]["desc"], wrap_sz, detail_w - 32)
         natural_detail_h = 64 + len(desc_lines) * (wrap_sz + 6) + 12
-        has_detail = avail_h >= (5 * 76 + 4 * gap) + natural_detail_h + 12
-        if has_detail:
-            card_h = min(124, max(76, (avail_h - natural_detail_h - 12 - 4 * gap) // 5))
+        if n_cards <= 5:
+            has_detail = avail_h >= (5 * 76 + 4 * gap) + natural_detail_h + 12
+            if has_detail:
+                card_h = min(124, max(76, (avail_h - natural_detail_h - 12 - 4 * gap) // 5))
+            else:
+                card_h = max(56, (avail_h - 4 * gap) // 5)
+            used_cards_h = 5 * card_h + 4 * gap
+            detail_h = (avail_h - used_cards_h - 12) if has_detail else 0
         else:
-            card_h = max(56, (avail_h - 4 * gap) // 5)
-        used_cards_h = 5 * card_h + 4 * gap
-        detail_h = (avail_h - used_cards_h - 12) if has_detail else 0
+            # 7 карточек способностей — компактные строки, строго внутри высоты панели
+            gap = 6 if avail_h < 460 else 8
+            room_for_cards = avail_h - (n_cards - 1) * gap
+            reserve_detail = 108 if room_for_cards >= (n_cards * 50 + 108) else 0
+            card_h = int(min(72, max(36, (room_for_cards - reserve_detail) // n_cards)))
+            used_cards_h = n_cards * card_h + (n_cards - 1) * gap
+            detail_h = max(0, avail_h - used_cards_h - 10) if reserve_detail else 0
 
         self._cards = []
         for idx, stat_id in enumerate(keys):
@@ -242,38 +275,43 @@ class SpaceStationUI:
 
             # Кнопка цены справа по центру карточки
             btn_w = 146 if card.width >= 430 else (102 if narrow_card else 126)
-            btn_h = min(46, card_h - 24)
+            btn_h = max(24, min(46, card_h - 16)) if card_h < 76 else min(46, card_h - 24)
             btn_rect = pygame.Rect(card.right - btn_w - (10 if narrow_card else 12), card.centery - btn_h // 2, btn_w, btn_h)
 
             # Три текстовые строки распределены равномерно по высоте карточки, кегль подгоняется под ширину
             tx = ib_rect.right + (10 if narrow_card else 14)
             max_txt_w = max(60, btn_rect.left - tx - 10)
-            s_name = _fit_size(info["name"], 19 if card_h >= 100 else (18 if card_h >= 90 else 16),
-                               11 if narrow_card else 13, max_txt_w, bold=True)
-            s_mid = _fit_size("XXX", 15 if card_h >= 92 else (14 if card_h >= 86 else 13),
-                              10 if narrow_card else 11, max_txt_w, bold=True)
-            s_sub = _fit_size("XXX", 13 if card_h >= 84 else (12 if card_h >= 80 else 11),
-                              10, max_txt_w, bold=False)
+            s_name = _fit_size(info["name"], 13 if card_h < 56 else (19 if card_h >= 100 else (18 if card_h >= 90 else 16)),
+                               10 if card_h < 56 else (11 if narrow_card else 13), max_txt_w, bold=True)
+            s_mid = _fit_size("XXX", 12 if card_h < 56 else (15 if card_h >= 92 else (14 if card_h >= 86 else 13)),
+                              10, max_txt_w, bold=True)
+            s_sub = _fit_size("XXX", 10 if card_h < 56 else (13 if card_h >= 84 else (12 if card_h >= 80 else 11)),
+                              9 if card_h < 56 else 10, max_txt_w, bold=False)
 
-            name_txt = info["name"]
-            draw_text(surface, name_txt, (tx, card.top + round(card_h * 0.12)), s_name,
+            max_lvl = info.get("max_level", MAX_STATION_UPGRADE_LEVEL)
+            name_txt = info["name"] if card_h >= 76 else f"{info['name']} ({stat_lvl}/{max_lvl})"
+            name_y = card.top + round(card_h * (0.12 if card_h >= 76 else 0.20))
+            draw_text(surface, name_txt, (tx, name_y), s_name,
                       (238, 246, 255) if unlocked else (170, 182, 200), bold=True, anchor="topleft", shadow=False)
 
             cur_lbl = station_effect_label(stat_id, stat_lvl)
-            nxt_lbl = station_effect_label(stat_id, min(stat_lvl + 1, 20) if maxed else stat_lvl + 1)
+            nxt_lbl = station_effect_label(stat_id, max_lvl if maxed else stat_lvl + 1)
             eff_text = (f"{cur_lbl} → {nxt_lbl}" if unlocked and not maxed else cur_lbl)
             s_eff_fit = _fit_size(eff_text, s_mid, 10, max_txt_w, bold=True)
-            draw_text(surface, eff_text, (tx, card.top + round(card_h * 0.43)), s_eff_fit,
+            draw_text(surface, eff_text, (tx, card.top + round(card_h * (0.43 if card_h >= 76 else 0.58))), s_eff_fit,
                       accent if unlocked else (150, 162, 182), bold=True, anchor="topleft", shadow=False)
-
-            if not unlocked:
-                req_txt = f"Требуется {req} ур. игрока (у вас {player_lvl})" if max_txt_w >= 200 else f"Нужен {req} ур. (есть {player_lvl})"
-                draw_text(surface, req_txt, (tx, card.top + round(card_h * 0.73)), _fit_size(req_txt, s_sub, 10, max_txt_w),
+            if card_h >= 76:
+                if not unlocked:
+                    req_txt = f"Требуется {req} ур. игрока (у вас {player_lvl})" if max_txt_w >= 200 else f"Нужен {req} ур. (есть {player_lvl})"
+                    draw_text(surface, req_txt, (tx, card.top + round(card_h * 0.73)), _fit_size(req_txt, s_sub, 10, max_txt_w),
+                              (255, 138, 120), bold=True, anchor="topleft", shadow=False)
+                else:
+                    sub_txt = f"Уровень {stat_lvl}/{max_lvl}" if narrow_card else f"Уровень прокачки {stat_lvl}/{max_lvl}"
+                    draw_text(surface, sub_txt, (tx, card.top + round(card_h * 0.73)), s_sub,
+                              (140, 210, 240) if not maxed else (125, 235, 170), anchor="topleft", shadow=False)
+            elif not unlocked:
+                draw_text(surface, f"Нужен {req} ур.", (tx, card.top + round(card_h * 0.80)), 10,
                           (255, 138, 120), bold=True, anchor="topleft", shadow=False)
-            else:
-                sub_txt = f"Уровень {stat_lvl}/20" if narrow_card else f"Уровень прокачки {stat_lvl}/20"
-                draw_text(surface, sub_txt, (tx, card.top + round(card_h * 0.73)), s_sub,
-                          (140, 210, 240) if not maxed else (125, 235, 170), anchor="topleft", shadow=False)
 
             if not unlocked:
                 draw_button(surface, btn_rect, f"С {req} ур.", accent=(110, 120, 140), enabled=False, size=14 if btn_h >= 36 else 12)
@@ -284,7 +322,7 @@ class SpaceStationUI:
 
         # Панель подробного описания выбранного улучшения — заполняет нижнюю часть левого блока с пользой
         self._detail_rect = pygame.Rect(0, 0, 0, 0)
-        if detail_h >= 96:
+        if detail_h >= (64 if n_cards > 5 else 96):
             sel_id = keys[self.selected % len(keys)]
             info = STATION_UPGRADES[sel_id]
             stat_lvl = storage.get_stat_level(sel_id)
@@ -293,14 +331,19 @@ class SpaceStationUI:
             self._detail_rect = d_rect
             draw_panel(surface, d_rect, accent=(95, 140, 195), alpha=220, radius=12, brackets=False)
             draw_item_icon(surface, info["icon"], (d_rect.left + 40, d_rect.top + 38), 48 if d_rect.height >= 140 else 40)
-            draw_text(surface, info["name"], (d_rect.left + 74, d_rect.top + 12), 18, (230, 242, 255), bold=True, anchor="topleft")
-            draw_text(surface, f"Сейчас: {station_effect_label(sel_id, stat_lvl)}", (d_rect.left + 74, d_rect.top + 36),
-                      13, info["accent"], bold=True, anchor="topleft", shadow=False)
-            wrap_sz = 14 if d_rect.width >= 440 else 12
+            small_d = n_cards > 5 and d_rect.height < 96
+            if small_d:
+                draw_text(surface, f"{info['name']} • {station_effect_label(sel_id, stat_lvl)}",
+                          (d_rect.left + 70, d_rect.top + 14), 13, (230, 242, 255), bold=True, anchor="topleft")
+            else:
+                draw_text(surface, info["name"], (d_rect.left + 74, d_rect.top + 12), 18, (230, 242, 255), bold=True, anchor="topleft")
+                draw_text(surface, f"Сейчас: {station_effect_label(sel_id, stat_lvl)}", (d_rect.left + 74, d_rect.top + 36),
+                          13, info["accent"], bold=True, anchor="topleft", shadow=False)
+            wrap_sz = 14 if d_rect.width >= 440 and not small_d else 12
             lines = _wrap_words(info["desc"], wrap_sz, d_rect.width - 32)
-            max_lines = max(1, (d_rect.height - 60) // (wrap_sz + 6))
+            max_lines = max(1, (d_rect.height - (36 if small_d else 60)) // (wrap_sz + 6))
             for li, line in enumerate(lines[:max_lines]):
-                draw_text(surface, line, (d_rect.left + 16, d_rect.top + 64 + li * (wrap_sz + 6)), wrap_sz,
+                draw_text(surface, line, (d_rect.left + 16, d_rect.top + (40 if small_d else 64) + li * (wrap_sz + 6)), wrap_sz,
                           (190, 210, 235) if unlocked else (205, 165, 150), anchor="topleft", shadow=False)
 
         # === Правая зона: корабль «Выбрано» и слоты новых кораблей снизу ===
@@ -386,8 +429,8 @@ class SpaceStationUI:
             draw_text(surface, self.note_text, (panel_left.left + 4, bottom_bar_top + 30), 12 if compact else 15,
                       self.note_color, bold=True, anchor="midleft", shadow=True)
         elif compact:
-            draw_text(surface, "W/S: выбор • Enter: купить • 1–5: слот", (panel_left.left + 4, bottom_bar_top + 30),
+            draw_text(surface, "W/S: выбор • Tab: вкладка • Enter: купить", (panel_left.left + 4, bottom_bar_top + 30),
                       12, (165, 188, 220), anchor="midleft", shadow=False)
         else:
-            draw_keycap_hint(surface, [("W/S", "выбор"), ("Enter", "купить"), ("1–5", "быстрая покупка")],
+            draw_keycap_hint(surface, [("W/S", "выбор"), ("Tab", "вкладка"), ("Enter", "купить")],
                              panel_left.left + int(panel_left.width * 0.42), bottom_bar_top + 30, size=12)

@@ -2,6 +2,7 @@
 
 import math
 
+from ..constants import ROCKET_PROXIMITY_RADIUS
 from ..entities.asteroid import Asteroid
 from ..entities.buff import Buff
 from ..entities.bullet import Bullet
@@ -10,13 +11,13 @@ from ..entities.missile import BaseMissile
 from ..entities.player import Player
 
 
-def collect_buffs(player: Player, buffs: list[Buff]) -> int:
-    """Подбирает бонусы, вернув количество собранных за кадр."""
-    collected = 0
+def collect_buffs(player: Player, buffs: list[Buff]) -> list[Buff]:
+    """Убирает подобранные кораблём бонусы из списка и возвращает сами объекты (чтобы применить их тип)."""
+    collected: list[Buff] = []
     for buff in buffs[:]:
         if buff.rect.colliderect(player.rect):
             buffs.remove(buff)
-            collected += 1
+            collected.append(buff)
     return collected
 
 
@@ -55,6 +56,9 @@ def handle_bullet_hits(
             if b.rect.colliderect(a.rect):
                 hit_ast = a
                 break
+            if b.is_rocket and math.hypot(a.rect.centerx - b.x, a.rect.centery - b.y) <= ROCKET_PROXIMITY_RADIUS:
+                hit_ast = a
+                break
         if hit_ast is None:
             continue
 
@@ -63,7 +67,7 @@ def handle_bullet_hits(
         impacts.append(b.rect.center)
 
         if b.is_rocket:
-            cx, cy = hit_ast.rect.center
+            cx, cy = b.rect.center
             r = b.splash_radius
             for a in asteroids[:]:
                 dist = math.hypot(a.rect.centerx - cx, a.rect.centery - cy)
@@ -93,7 +97,11 @@ def handle_bullets_vs_enemies(
     for b in bullets[:]:
         hit_enemy: EnemyFighter | None = None
         for e in enemies:
-            if e.hp > 0 and e.collides_rect(b.rect):
+            if e.hp <= 0:
+                continue
+            if e.collides_rect(b.rect) or (
+                b.is_rocket and math.hypot(e.rect.centerx - b.rect.centerx, e.rect.centery - b.rect.centery) <= ROCKET_PROXIMITY_RADIUS
+            ):
                 hit_enemy = e
                 break
         if hit_enemy is None:
@@ -132,7 +140,11 @@ def handle_bullets_vs_missiles(
     for b in bullets[:]:
         hit_m: BaseMissile | None = None
         for m in missiles:
-            if m.hp > 0 and b.rect.colliderect(m.rect):
+            if m.hp <= 0:
+                continue
+            if b.rect.colliderect(m.rect) or (
+                b.is_rocket and math.hypot(m.x - b.rect.centerx, m.y - b.rect.centery) <= ROCKET_PROXIMITY_RADIUS
+            ):
                 hit_m = m
                 break
         if hit_m is None:
